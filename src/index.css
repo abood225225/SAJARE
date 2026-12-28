@@ -1,0 +1,1298 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: 'IranNastaliq';
+  src: local('IranNastaliq'), local('Iran Nastaliq');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: var(--app-font-family, "Vazirmatn Variable", "Vazirmatn", "Noto Sans Arabic", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Tahoma, Arial, sans-serif);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Lalezar", "Vazirmatn Variable", "Vazirmatn", -apple-system, BlinkMacSystemFont, "Segoe UI", Tahoma, sans-serif;
+  --font-traditional: "IranNastaliq", "Noto Nastaliq Urdu", "Amiri", serif;
+  --color-primary: var(--primary-theme, #1B4332);
+  --color-primary-hover: var(--primary-theme-hover, #143326);
+  --color-natural-bg: var(--natural-bg-val, #FBF9F5);
+  --color-natural-text: var(--natural-text-val, #2C2621);
+  --color-natural-dark: var(--natural-dark-val, #171412);
+  --color-natural-sub: var(--natural-sub-val, #7A7065);
+  --color-natural-border: var(--natural-border-val, #E6DFD4);
+  --color-natural-card-border: var(--natural-card-border-val, #D9CFC0);
+  --color-natural-footer: var(--natural-footer-val, #F4EFE7);
+}
+
+:root {
+  --app-font-family: "Vazirmatn Variable", "Vazirmatn", "Noto Sans Arabic", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Segoe UI Historic", "Iranian Sans", Tahoma, Arial, sans-serif;
+  --primary-theme: #7D8461;
+  --primary-theme-hover: #6B7152;
+  --natural-bg-val: #FDFBF7;
+  --natural-text-val: #4A3728;
+  --natural-dark-val: #2D241E;
+  --natural-sub-val: #A09384;
+  --natural-border-val: #E8E2D9;
+  --natural-card-border-val: #DED4C8;
+  --natural-footer-val: #F5F1EB;
+  --heritage-emerald: #1B4332;
+  --heritage-gold: #B6874C;
+  --glass-bg-light: rgba(255, 253, 249, 0.78);
+  --glass-bg-dark: rgba(15, 23, 42, 0.78);
+  --glass-border-light: rgba(217, 207, 192, 0.75);
+  --glass-border-dark: rgba(71, 85, 105, 0.55);
+}
+
+html, body, #root, button, input, select, textarea {
+  font-family: var(--app-font-family, "Vazirmatn", "Noto Sans Arabic", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Tahoma, Arial, sans-serif);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Persian Font Classes & Dynamic Data-Font Support */
+.font-vazirmatn {
+  font-family: "Vazirmatn", "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif !important;
+}
+
+.font-yekan {
+  font-family: "Yekan", "BYekan", "yekan", "Vazirmatn", "Noto Sans Arabic", sans-serif !important;
+}
+
+.font-shabnam {
+  font-family: "Shabnam", "Vazirmatn", "Noto Sans Arabic", sans-serif !important;
+}
+
+.font-samim {
+  font-family: "Samim", "Vazirmatn", "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif !important;
+}
+
+.font-sahel {
+  font-family: "Sahel", "Vazirmatn", "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif !important;
+}
+
+.font-nastaliq {
+  font-family: "IranNastaliq", "Noto Nastaliq Urdu", "Amiri", serif !important;
+}
+
+[data-font="vazirmatn"] {
+  --app-font-family: "Vazirmatn Variable", "Vazirmatn", "Noto Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+}
+
+[data-font="yekan"] {
+  --app-font-family: "Yekan", "BYekan", "yekan", "Vazirmatn", "Noto Sans Arabic", sans-serif;
+}
+
+[data-font="shabnam"] {
+  --app-font-family: "Shabnam", "Vazirmatn", "Noto Sans Arabic", sans-serif;
+}
+
+[data-font="samim"] {
+  --app-font-family: "Samim", "Vazirmatn", "Noto Sans Arabic", sans-serif;
+}
+
+[data-font="sahel"] {
+  --app-font-family: "Sahel", "Vazirmatn", "Noto Sans Arabic", sans-serif;
+}
+
+[data-font="nastaliq"] {
+  --app-font-family: "IranNastaliq", "Noto Nastaliq Urdu", "Amiri", serif;
+}
+
+[data-font="nastaliq"] body,
+[data-font="nastaliq"] #root {
+  line-height: 1.85;
+}
+
+html.dark, [data-theme="dark"] {
+  --natural-bg-val: #14171F;
+  --natural-text-val: #E5E7EB;
+  --natural-dark-val: #F9FAFB;
+  --natural-sub-val: #9CA3AF;
+  --natural-border-val: #2D3748;
+  --natural-card-border-val: #374151;
+  --natural-footer-val: #1A202C;
+}
+
+[data-color-theme="parchment"]:not(.dark) {
+  --natural-bg-val: #F6EFE2;
+  --natural-text-val: #3C2B1D;
+  --natural-dark-val: #261A10;
+  --natural-sub-val: #7D6B57;
+  --natural-border-val: #E0D3C0;
+  --natural-card-border-val: #D3C3AD;
+  --natural-footer-val: #EDE3D2;
+}
+
+/* Parchment and Manuscript Effects */
+.bg-parchment-pattern {
+  background-color: #F8F3E8;
+  background-image: radial-gradient(#D6C2A5 0.75px, transparent 0.75px), radial-gradient(#D6C2A5 0.75px, #F8F3E8 0.75px);
+  background-size: 30px 30px;
+  background-position: 0 0, 15px 15px;
+}
+
+/* Helper classes for print pagination */
+.page-break-after,
+.print-page-break-after {
+  break-after: page;
+  page-break-after: always;
+}
+.print-page-break-before {
+  break-before: page;
+  page-break-before: always;
+}
+
+/* Base style for RTL body */
+html, body, #root, button, input, select, textarea {
+  direction: rtl;
+  font-family: var(--app-font-family);
+}
+
+html, body, #root {
+  text-align: right;
+  background: radial-gradient(circle at center, #FDFBF7 40%, #FAF4E9 100%);
+  color: var(--color-natural-text);
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  height: 100dvh;
+  min-height: -webkit-fill-available;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  overscroll-behavior: none;
+  -webkit-overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* iOS Standalone PWA (Add to Home Screen) touch responsiveness & native scrolling polish */
+button,
+a,
+summary,
+[role="button"],
+input,
+select,
+textarea,
+label {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"],
+.traditional-card {
+  -webkit-touch-callout: none;
+}
+
+.overflow-y-auto,
+.overflow-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+}
+
+@media (hover: none) and (pointer: coarse), (max-width: 768px) {
+  /* Prevent iOS Safari / Standalone PWA from zooming viewport & breaking fixed touch hitboxes on input focus */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Custom scrollbars for a cleaner, cozy UI */
+.no-scrollbar::-webkit-scrollbar {
+  display: none !important;
+}
+.no-scrollbar {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-natural-border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-natural-sub);
+}
+
+/* ========================================================================= */
+/* UNIFIED SCOPED PRINT ARCHITECTURE                                         */
+/* Scoped via document.documentElement[data-print-scope] so printing one     */
+/* section never leaks, clips, overlaps, or leaves extra blank pages.        */
+/* ========================================================================= */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  *, *::before, *::after {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Reset root viewport-locked shells so multi-page content flows naturally */
+  html,
+  body,
+  #root,
+  #app-root,
+  #workspace-layout,
+  #tab-workspace-wrapper,
+  html.lite-mode-active,
+  html.lite-mode-active body,
+  html.lite-mode-active #root {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #111827 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    position: static !important;
+    float: none !important;
+  }
+
+  /* Global app chrome hidden on ALL print jobs */
+  .no-print,
+  .print-hide,
+  #main-header,
+  #offline-sync-banner,
+  #offline-sync-toast,
+  #admin-stuck-queue-alert,
+  #tree-canvas-toolbar,
+  #canvas-guide-card,
+  #zoom-control-buttons,
+  #member-detail-sidebar,
+  #unified-tree-control-container,
+  #control-panel-modal-overlay,
+  #zoomable-canvas-container,
+  #print-preview-modal-backdrop,
+  #print-setup-modal-backdrop,
+  #modal-user-notice,
+  .zoom-indicator,
+  .floating-controls {
+    display: none !important;
+  }
+
+  /* Hide interactive buttons globally UNLESS explicitly kept as print plaques/cards */
+  button:not(.print-include):not(.print-keep) {
+    display: none !important;
+  }
+
+  table thead {
+    display: table-header-group;
+  }
+  table tr,
+  .print-keep-together {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* ===================================================================== */
+  /* 1. TREE SCOPE (default / explicit data-print-scope="tree")            */
+  /* ===================================================================== */
+  html:not([data-print-scope]) #print-only-tree-view,
+  html[data-print-scope="tree"] #print-only-tree-view {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 auto !important;
+    padding: 2mm 4mm !important;
+    box-sizing: border-box !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    position: relative !important;
+    overflow: visible !important;
+  }
+
+  html[data-print-scope="tree"] #tab-workspace-wrapper > :not(#tree-container-wrapper) {
+    display: none !important;
+  }
+
+  html[data-print-scope="tree"] #tree-container-wrapper {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    position: static !important;
+    width: 100% !important;
+  }
+
+  html[data-print-scope="tree"] #app-root > :not(#workspace-layout) {
+    display: none !important;
+  }
+
+  /* Keep explicit SVG coordinates & absolute positioned card math intact */
+  #print-only-tree-view svg {
+    overflow: visible !important;
+  }
+
+  .print-lineage-box,
+  #print-only-tree-view .print-tree-diagram-wrapper {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    break-inside: avoid-page !important;
+  }
+
+  #print-only-tree-view [id^="print-member-card-"] {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    box-shadow: none !important;
+    transition: none !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .print-page-footer {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* ===================================================================== */
+  /* 2. LINEAGE SCROLL SCOPE (طومار کهن)                                   */
+  /* ===================================================================== */
+  html[data-print-scope="lineage-scroll"] #tree-container-wrapper,
+  html[data-print-scope="lineage-scroll"] #print-only-tree-view,
+  html[data-print-scope="lineage-scroll"] #reports-nav-header,
+  html[data-print-scope="lineage-scroll"] #lineage-scroll-toolbar,
+  html[data-print-scope="lineage-scroll"] #app-root > :not(#workspace-layout) {
+    display: none !important;
+  }
+
+  html[data-print-scope="lineage-scroll"] #reports-view-container,
+  html[data-print-scope="lineage-scroll"] #reports-scroll-body,
+  html[data-print-scope="lineage-scroll"] #lineage-scroll-root,
+  html[data-print-scope="lineage-scroll"] #lineage-scroll-scrollbox {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+
+  html[data-print-scope="lineage-scroll"] #lineage-scroll-print-area {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    zoom: 1 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  html[data-print-scope="lineage-scroll"] #lineage-scroll-print-area .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  html[data-print-scope="lineage-scroll"] .print-keep {
+    display: inline-flex !important;
+  }
+
+  /* ===================================================================== */
+  /* 3. DIGITAL HERITAGE CARD SCOPE (شناسنامه دیجیتال)                    */
+  /* ===================================================================== */
+  html[data-print-scope="heritage-card"] #workspace-layout,
+  html[data-print-scope="heritage-card"] #tree-container-wrapper,
+  html[data-print-scope="heritage-card"] #print-only-tree-view,
+  html[data-print-scope="heritage-card"] #app-root > :not(#modal-digital-heritage-card) {
+    display: none !important;
+  }
+
+  html[data-print-scope="heritage-card"] #modal-digital-heritage-card {
+    position: static !important;
+    inset: auto !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: flex-start !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 6mm 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    overflow: visible !important;
+  }
+
+  html[data-print-scope="heritage-card"] #digital-heritage-card-dialog {
+    position: static !important;
+    width: 100% !important;
+    max-width: 440px !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    margin: 0 auto !important;
+  }
+
+  html[data-print-scope="heritage-card"] #digital-heritage-card-body {
+    padding: 0 !important;
+    overflow: visible !important;
+    background: transparent !important;
+  }
+
+  html[data-print-scope="heritage-card"] #digital-heritage-card-printable {
+    width: 100% !important;
+    max-width: 420px !important;
+    margin: 0 auto !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* ===================================================================== */
+  /* 4. REUNION CHECK-IN ROSTER SCOPE (فهرست پذیرش همایش)                 */
+  /* ===================================================================== */
+  html[data-print-scope="reunion-roster"] #workspace-layout,
+  html[data-print-scope="reunion-roster"] #tree-container-wrapper,
+  html[data-print-scope="reunion-roster"] #print-only-tree-view,
+  html[data-print-scope="reunion-roster"] #app-root > :not(#modal-family-reunion) {
+    display: none !important;
+  }
+
+  html[data-print-scope="reunion-roster"] #modal-family-reunion {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    overflow: visible !important;
+  }
+
+  html[data-print-scope="reunion-roster"] #reunion-modal-dialog {
+    display: none !important;
+  }
+
+  html[data-print-scope="reunion-roster"] #reunion-print-roster {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    padding: 4mm !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  /* ===================================================================== */
+  /* 5. SHAFII INHERITANCE SCHEDULE SCOPE (جدول رسمی ارث شافعی)           */
+  /* ===================================================================== */
+  html[data-print-scope="inheritance"] #workspace-layout,
+  html[data-print-scope="inheritance"] #tree-container-wrapper,
+  html[data-print-scope="inheritance"] #print-only-tree-view,
+  html[data-print-scope="inheritance"] #app-root > :not(#shafii-inheritance-modal-overlay) {
+    display: none !important;
+  }
+
+  html[data-print-scope="inheritance"] #shafii-inheritance-modal-overlay {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    overflow: visible !important;
+  }
+
+  html[data-print-scope="inheritance"] #shafii-inheritance-card {
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  html[data-print-scope="inheritance"] #shafii-inheritance-scroll-body {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+  }
+
+  html[data-print-scope="inheritance"] #shafii-inheritance-print-summary {
+    display: block !important;
+  }
+
+  html[data-print-scope="inheritance"] .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  /* ===================================================================== */
+  /* 6. STATS REPORT SCOPE (گزارش آماری خاندان)                           */
+  /* ===================================================================== */
+  html[data-print-scope="stats"] #tree-container-wrapper,
+  html[data-print-scope="stats"] #print-only-tree-view,
+  html[data-print-scope="stats"] #reports-nav-header,
+  html[data-print-scope="stats"] #app-root > :not(#workspace-layout) {
+    display: none !important;
+  }
+
+  html[data-print-scope="stats"] #reports-view-container,
+  html[data-print-scope="stats"] #reports-scroll-body,
+  html[data-print-scope="stats"] #stats-view-root {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  html[data-print-scope="stats"] .traditional-card,
+  html[data-print-scope="stats"] [id^="stats-panel-"] {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    box-shadow: none !important;
+  }
+}
+
+/* Lineage flow animation */
+@keyframes flowDash {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-line-flow {
+  stroke-dasharray: 6, 6;
+  animation: flowDash 1.2s linear infinite;
+}
+
+.animate-spin-slow {
+  animation: spinSlow 30s linear infinite;
+}
+
+/* Smooth GPU-composited branch & card reveal animations */
+@keyframes treeCardReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) scale(0.92);
+  }
+  68% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes treeEdgeReveal {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes treeBranchGlow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55), 0 0 20px rgba(217, 119, 6, 0.35);
+  }
+  65% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.16), 0 0 14px rgba(217, 119, 6, 0.2);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(16, 185, 129, 0), 0 0 0 rgba(217, 119, 6, 0);
+  }
+}
+
+.tree-card-animate-enter {
+  animation: treeCardReveal 420ms cubic-bezier(0.22, 1.12, 0.36, 1) backwards;
+}
+
+.tree-edge-animate-enter {
+  animation: treeEdgeReveal 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.tree-branch-just-expanded {
+  animation: treeBranchGlow 900ms cubic-bezier(0.16, 1, 0.3, 1) 1 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-card-animate-enter,
+  .tree-edge-animate-enter,
+  .tree-branch-just-expanded {
+    animation: none !important;
+  }
+}
+
+/* Elegant ambient warm glow spots for traditional feeling */
+.ambient-glow-sun {
+  background: radial-gradient(circle, rgba(213, 181, 161, 0.15) 0%, rgba(213, 181, 161, 0) 70%);
+}
+
+.ambient-glow-teal {
+  background: radial-gradient(circle, rgba(14, 124, 123, 0.08) 0%, rgba(14, 124, 123, 0) 75%);
+}
+
+/* Traditional Persian & Parchment Background Patterns for Family Tree Canvas */
+
+/* 1. Vintage Parchment (کاغذ کاهی قدیمی) */
+.bg-pattern-parchment {
+  background-color: #F6F1E5;
+  background-image: 
+    radial-gradient(circle at 50% 50%, rgba(253, 248, 238, 0.8) 0%, rgba(238, 226, 204, 0.95) 100%),
+    radial-gradient(circle at 0% 0%, rgba(139, 90, 43, 0.08) 0%, transparent 50%),
+    radial-gradient(circle at 100% 100%, rgba(139, 90, 43, 0.08) 0%, transparent 50%),
+    repeating-linear-gradient(45deg, rgba(160, 120, 80, 0.015) 0px, rgba(160, 120, 80, 0.015) 2px, transparent 2px, transparent 6px);
+}
+
+/* 2. Golden Eslimi Arabesque (اسلیمی زرین) */
+.bg-pattern-eslimi {
+  background-color: #FAF6ED;
+  background-image: 
+    radial-gradient(circle at center, rgba(255,255,255,0.7) 0%, rgba(245, 237, 222, 0.9) 100%),
+    url("data:image/svg+xml,%3Csvg width='80' height='80' viewBox='0 0 80 80' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23B8860B' stroke-width='0.6' stroke-opacity='0.18'%3E%3Cpath d='M40 0 C20 20 20 20 0 40 C20 60 20 60 40 80 C60 60 60 60 80 40 C60 20 60 20 40 0 Z'/%3E%3Ccircle cx='40' cy='40' r='18'/%3E%3Ccircle cx='40' cy='40' r='8' stroke-dasharray='2 2'/%3E%3Cpath d='M40 10 C30 25 30 25 40 40 C50 25 50 25 40 10 Z'/%3E%3Cpath d='M40 70 C30 55 30 55 40 40 C50 55 50 55 40 70 Z'/%3E%3Cpath d='M10 40 C25 30 25 30 40 40 C25 50 25 50 10 40 Z'/%3E%3Cpath d='M70 40 C55 30 55 30 40 40 C55 50 55 50 70 40 Z'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* 3. Persian Turquoise Tile (کاشی‌کاری سنتی) */
+.bg-pattern-tile {
+  background-color: #F2F8F8;
+  background-image: 
+    radial-gradient(circle at center, rgba(255,255,255,0.8) 0%, rgba(225, 242, 240, 0.95) 100%),
+    url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%230E7C7B' stroke-width='0.5' stroke-opacity='0.15'%3E%3Cpolygon points='30,0 60,30 30,60 0,30'/%3E%3Crect x='15' y='15' width='30' height='30' transform='rotate(45 30 30)'/%3E%3Ccircle cx='30' cy='30' r='12'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* 4. Khatai Arabesque Floral (گل و بوته ختایی) */
+.bg-pattern-khatai {
+  background-color: #FDF9F3;
+  background-image: 
+    radial-gradient(circle at center, rgba(255,255,255,0.7) 0%, rgba(248, 238, 225, 0.9) 100%),
+    url("data:image/svg+xml,%3Csvg width='100' height='100' viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%238C5E3C' stroke-width='0.5' stroke-opacity='0.16'%3E%3Cpath d='M50 0 Q65 25 50 50 Q35 75 50 100 M0 50 Q25 65 50 50 Q75 35 100 50'/%3E%3Ccircle cx='50' cy='50' r='20'/%3E%3Ccircle cx='50' cy='50' r='6' fill='%238C5E3C' fill-opacity='0.08'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* 5. Geometric Grid (شبکه هندسی) */
+.bg-pattern-grid {
+  background-color: #FDFBF7;
+  background-image: radial-gradient(rgba(125, 132, 97, 0.08) 1px, transparent 1px),
+                    radial-gradient(rgba(125, 132, 97, 0.08) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-position: 0 0, 16px 16px;
+}
+
+/* 6. Soft Minimal Warm (کرم و ساده) */
+.bg-pattern-minimal {
+  background: radial-gradient(circle at center, #FDFBF7 0%, #F5EFE4 100%);
+}
+
+/* Traditional Persian paper/parchment feeling for cards */
+.traditional-card {
+  background: linear-gradient(145deg, #ffffff 0%, #fdfbf7 100%);
+  border: 1px solid rgba(222, 212, 200, 0.7);
+  box-shadow: 0 4px 20px -2px rgba(74, 55, 40, 0.06), 0 2px 6px -1px rgba(74, 55, 40, 0.03);
+}
+
+.traditional-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: 0 10px 25px -5px rgba(125, 132, 97, 0.15), 0 4px 12px -2px rgba(125, 132, 97, 0.08);
+}
+
+/* High-performance Lite Mode (Mobile & Low-resource devices) */
+.canvas-lite-mode .traditional-card {
+  background: #ffffff !important;
+  box-shadow: 0 1px 2px 0 rgba(74, 55, 40, 0.05) !important;
+  border: 1px solid rgba(222, 212, 200, 0.9) !important;
+}
+
+html.dark .canvas-lite-mode .traditional-card {
+  background: #1C222E !important;
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.4) !important;
+  border: 1px solid rgba(75, 85, 99, 0.6) !important;
+}
+
+/* Canvas smooth dragging performance rules - never strip pointer-events on container/children (breaks iOS standalone touch hit-testing) */
+.canvas-is-dragging,
+.canvas-is-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+}
+
+@media (max-width: 768px) {
+  /* On mobile screens, disable expensive continuous 2500px background radial gradients and animations */
+  .ambient-glow-sun,
+  .ambient-glow-teal,
+  .animate-spin-slow {
+    display: none !important;
+  }
+  .animate-line-flow {
+    animation: none !important;
+  }
+  /* Lightweight crisp shadows on mobile while keeping smooth branch expand/collapse layout transitions */
+  .traditional-card {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+  }
+  .traditional-card:hover {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+  }
+  #canvas-transformed-layer {
+    will-change: transform;
+    transform-origin: 0 0;
+  }
+}
+
+/* ========================================================= */
+/* DARK MODE OVERRIDES & ADAPTIVE STYLES */
+/* ========================================================= */
+html.dark body,
+html.dark #root {
+  background: radial-gradient(circle at center, #151922 40%, #0D1017 100%) !important;
+  color: var(--color-natural-text);
+}
+
+html.dark .traditional-card {
+  background: linear-gradient(145deg, #1C222E 0%, #151922 100%);
+  border: 1px solid rgba(75, 85, 99, 0.45);
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.5), 0 2px 6px -1px rgba(0, 0, 0, 0.3);
+  color: #F3F4F6;
+}
+
+html.dark .traditional-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.7), 0 4px 12px -2px rgba(0, 0, 0, 0.4);
+}
+
+/* Dark mode canvas pattern backgrounds */
+html.dark .bg-pattern-parchment {
+  background-color: #141822;
+  background-image: 
+    radial-gradient(circle at 50% 50%, rgba(26, 32, 44, 0.85) 0%, rgba(15, 19, 27, 0.98) 100%),
+    radial-gradient(circle at 0% 0%, rgba(217, 119, 6, 0.04) 0%, transparent 50%),
+    radial-gradient(circle at 100% 100%, rgba(217, 119, 6, 0.04) 0%, transparent 50%),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 2px, transparent 2px, transparent 6px);
+}
+
+html.dark .bg-pattern-eslimi {
+  background-color: #131720;
+  background-image: 
+    radial-gradient(circle at center, rgba(24, 30, 42, 0.85) 0%, rgba(13, 17, 24, 0.95) 100%),
+    url("data:image/svg+xml,%3Csvg width='80' height='80' viewBox='0 0 80 80' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23F59E0B' stroke-width='0.6' stroke-opacity='0.16'%3E%3Cpath d='M40 0 C20 20 20 20 0 40 C20 60 20 60 40 80 C60 60 60 60 80 40 C60 20 60 20 40 0 Z'/%3E%3Ccircle cx='40' cy='40' r='18'/%3E%3Ccircle cx='40' cy='40' r='8' stroke-dasharray='2 2'/%3E%3Cpath d='M40 10 C30 25 30 25 40 40 C50 25 50 25 40 10 Z'/%3E%3Cpath d='M40 70 C30 55 30 55 40 40 C50 55 50 55 40 70 Z'/%3E%3Cpath d='M10 40 C25 30 25 30 40 40 C25 50 25 50 10 40 Z'/%3E%3Cpath d='M70 40 C55 30 55 30 40 40 C55 50 55 50 70 40 Z'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+html.dark .bg-pattern-tile {
+  background-color: #111822;
+  background-image: 
+    radial-gradient(circle at center, rgba(18, 26, 36, 0.85) 0%, rgba(11, 16, 24, 0.95) 100%),
+    url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%232DD4BF' stroke-width='0.5' stroke-opacity='0.18'%3E%3Cpolygon points='30,0 60,30 30,60 0,30'/%3E%3Crect x='15' y='15' width='30' height='30' transform='rotate(45 30 30)'/%3E%3Ccircle cx='30' cy='30' r='12'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+html.dark .bg-pattern-khatai {
+  background-color: #15141D;
+  background-image: 
+    radial-gradient(circle at center, rgba(26, 23, 34, 0.85) 0%, rgba(15, 13, 20, 0.95) 100%),
+    url("data:image/svg+xml,%3Csvg width='100' height='100' viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23C084FC' stroke-width='0.5' stroke-opacity='0.18'%3E%3Cpath d='M50 0 Q65 25 50 50 Q35 75 50 100 M0 50 Q25 65 50 50 Q75 35 100 50'/%3E%3Ccircle cx='50' cy='50' r='20'/%3E%3Ccircle cx='50' cy='50' r='6' fill='%23C084FC' fill-opacity='0.08'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+html.dark .bg-pattern-grid {
+  background-color: #121620;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+                    radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 32px 32px;
+  background-position: 0 0, 16px 16px;
+}
+
+html.dark .bg-pattern-minimal {
+  background: radial-gradient(circle at center, #171C26 0%, #0E121A 100%);
+}
+
+/* ========================================================================= */
+/* HIGH PERFORMANCE / LITE MODE OVERRIDES (ALWAYS HIGHEST SPECIFICITY AT END) */
+/* Disables heavy continuous animations, complex gradients, and backdrop blurs */
+/* ========================================================================= */
+html.lite-mode-active,
+html.lite-mode-active body,
+html.lite-mode-active #root,
+.lite-mode-active {
+  background: var(--color-natural-bg, #FDFBF7) !important;
+  background-image: none !important;
+}
+
+html.lite-mode-active.dark,
+html.lite-mode-active.dark body,
+html.lite-mode-active.dark #root,
+html.dark.lite-mode-active,
+html.dark.lite-mode-active body,
+html.dark.lite-mode-active #root,
+html.dark .lite-mode-active {
+  background: #14171F !important;
+  background-image: none !important;
+}
+
+/* Completely remove heavy ambient multi-stop 2500px glowing radial gradients */
+html.lite-mode-active .ambient-glow-sun,
+html.lite-mode-active .ambient-glow-teal,
+html.lite-mode-active .animate-spin-slow,
+.lite-mode-active .ambient-glow-sun,
+.lite-mode-active .ambient-glow-teal,
+.lite-mode-active .animate-spin-slow {
+  display: none !important;
+}
+
+/* Disable continuous animations in Lite Mode (pulse, line flow, bounce, ping) */
+html.lite-mode-active .animate-line-flow,
+html.lite-mode-active .animate-pulse,
+html.lite-mode-active .animate-bounce,
+html.lite-mode-active .animate-ping,
+.lite-mode-active .animate-line-flow,
+.lite-mode-active .animate-pulse,
+.lite-mode-active .animate-bounce,
+.lite-mode-active .animate-ping {
+  animation: none !important;
+}
+
+/* Disable complex repeating background patterns and texture gradients */
+html.lite-mode-active [class*="bg-pattern-"],
+.lite-mode-active[class*="bg-pattern-"],
+.lite-mode-active [class*="bg-pattern-"] {
+  background-image: none !important;
+  background-color: var(--color-natural-bg, #FDFBF7) !important;
+}
+
+html.dark.lite-mode-active [class*="bg-pattern-"],
+html.lite-mode-active.dark [class*="bg-pattern-"],
+html.dark .lite-mode-active[class*="bg-pattern-"],
+html.dark .lite-mode-active [class*="bg-pattern-"] {
+  background-image: none !important;
+  background-color: #14171F !important;
+}
+
+/* Simplify card background gradients to flat crisp color and minimal shadow */
+html.lite-mode-active .traditional-card,
+.lite-mode-active .traditional-card {
+  background: #FFFFFF !important;
+  background-image: none !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08) !important;
+  transition: none !important;
+}
+
+html.dark.lite-mode-active .traditional-card,
+html.lite-mode-active.dark .traditional-card,
+html.dark .lite-mode-active .traditional-card {
+  background: #1C222E !important;
+  background-image: none !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3) !important;
+  transition: none !important;
+}
+
+/* Disable expensive backdrop-filter blurs in lite performance mode */
+html.lite-mode-active [class*="backdrop-blur"],
+.lite-mode-active [class*="backdrop-blur"],
+html.lite-mode-active .backdrop-blur-md,
+html.lite-mode-active .backdrop-blur-sm,
+html.lite-mode-active .backdrop-blur-lg,
+html.lite-mode-active .backdrop-blur-xl {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Touch and mobile GPU hardware acceleration optimizations */
+#zoomable-canvas-container {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+}
+
+@media (max-width: 768px) {
+  #floating-mobile-zoom-dock {
+    touch-action: pan-x;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .traditional-card {
+    contain: style;
+  }
+}
+
+.canvas-is-dragging .traditional-card,
+.canvas-is-dragging svg {
+  transition: none !important;
+}
+
+/* Person hover stable focus highlight (بدون هیچ‌گونه حرکت و لرزش، با هایلایت و فوکوس واضح) */
+.person-hover-tremble {
+  transition: box-shadow 0.2s ease, border-color 0.2s ease, filter 0.2s ease !important;
+}
+
+.person-hover-tremble:hover,
+.hover-shake:hover {
+  animation: none !important;
+  transform: none !important;
+  box-shadow: 0 0 0 3px #10B981, 0 10px 24px -2px rgba(0, 0, 0, 0.35) !important;
+  z-index: 50 !important;
+}
+
+.dark .person-hover-tremble:hover,
+.dark .hover-shake:hover {
+  animation: none !important;
+  transform: none !important;
+  box-shadow: 0 0 0 3px #F59E0B, 0 12px 28px -3px rgba(0, 0, 0, 0.75) !important;
+}
+
+/* Archival Manuscript Plaque - Double-line illuminated frame on warm parchment */
+.branch-name-plaque {
+  background: linear-gradient(155deg, #FFFEFA 0%, #FAF4E8 58%, #F2E7D5 100%);
+  border: 1.5px solid #8A5E36;
+  box-shadow:
+    0 4px 14px -3px rgba(62, 42, 23, 0.14),
+    0 1px 3px rgba(62, 42, 23, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  border-radius: 13px;
+  color: #14171A;
+}
+
+.branch-name-plaque::after {
+  content: "";
+  position: absolute;
+  inset: 3.5px;
+  border-radius: 9.5px;
+  border: 1px solid rgba(154, 107, 47, 0.34);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.branch-name-plaque.member-deceased {
+  background: linear-gradient(155deg, #FAF7F0 0%, #F1ECE1 60%, #E7DFCF 100%);
+  border-color: #7D6B58;
+}
+
+.branch-name-plaque.member-deceased::after {
+  border-color: rgba(107, 90, 72, 0.36);
+}
+
+.dark .branch-name-plaque {
+  background: linear-gradient(155deg, #241910 0%, #18100A 100%);
+  border: 1.5px solid #B6874C;
+  box-shadow:
+    0 6px 18px -4px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 240, 210, 0.08);
+  border-radius: 13px;
+  color: #FFFBEB;
+}
+
+.dark .branch-name-plaque::after {
+  border-color: rgba(212, 175, 55, 0.32);
+}
+
+.dark .branch-name-plaque.member-deceased {
+  background: linear-gradient(155deg, #1E1813 0%, #14100C 100%);
+  border-color: #8C7458;
+}
+
+.dark .branch-name-plaque.member-deceased::after {
+  border-color: rgba(180, 155, 115, 0.28);
+}
+
+/* Root ancestor trunk plaque - Illuminated walnut & antique gold double-line frame */
+.trunk-root-plaque {
+  background: linear-gradient(145deg, #2E1A0D 0%, #1A0E06 100%);
+  border: 2px solid #D4A12A;
+  border-radius: 15px;
+  box-shadow:
+    0 10px 26px -5px rgba(45, 25, 12, 0.65),
+    0 0 16px rgba(212, 161, 42, 0.22),
+    inset 0 1px 1px rgba(255, 248, 220, 0.22);
+  color: #FFFDE6;
+}
+
+.trunk-root-plaque::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 10.5px;
+  border: 1px solid rgba(245, 208, 107, 0.45);
+  pointer-events: none;
+  z-index: 1;
+}
+
+html.lite-mode-active .branch-name-plaque::after,
+.lite-mode-active .branch-name-plaque::after {
+  border-color: rgba(154, 107, 47, 0.22);
+}
+
+/* Strict text centering and zero jitter in all genealogy tree cards (در وسط کادر بودن نوشته‌ها و ثبات کامل) */
+[id^="member-card-"],
+.branch-name-plaque,
+.trunk-root-plaque {
+  text-align: center !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: visible !important;
+}
+
+[id^="member-card-"] p,
+[id^="member-card-"] div {
+  text-align: center !important;
+}
+
+/* Explicit high-contrast, crystal-clear visibility for names in all genealogy cards */
+[id^="member-card-"] h4 {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center !important;
+  width: 100% !important;
+  min-height: 22px !important;
+  margin: 1px 0 !important;
+  padding: 0 1px !important;
+  line-height: 1.35 !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  overflow: visible !important;
+}
+
+[id^="member-card-"] h4 span {
+  display: inline-block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
+/* Branch cards: Deep contrast in daylight */
+.branch-name-plaque h4 span.member-firstname {
+  color: #000000 !important;
+  font-weight: 900 !important;
+  text-shadow: 0 0.5px 1px rgba(255, 255, 255, 0.8) !important;
+}
+
+.branch-name-plaque h4 span.member-lastname {
+  color: #5C240A !important;
+  font-weight: 800 !important;
+  text-shadow: 0 0.5px 1px rgba(255, 255, 255, 0.7) !important;
+}
+
+.branch-name-plaque h4 span.member-fallback {
+  color: #000000 !important;
+  font-weight: 900 !important;
+}
+
+/* Branch cards: High contrast in dark mode */
+.dark .branch-name-plaque h4 span.member-firstname {
+  color: #FFFFFF !important;
+  font-weight: 900 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95) !important;
+}
+
+.dark .branch-name-plaque h4 span.member-lastname {
+  color: #FCD34D !important;
+  font-weight: 800 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9) !important;
+}
+
+.dark .branch-name-plaque h4 span.member-fallback {
+  color: #FFFFFF !important;
+  font-weight: 900 !important;
+}
+
+/* Root trunk cards: Rich gold and ivory on carved wood background */
+.trunk-root-plaque h4 span.member-firstname {
+  color: #FFFDE6 !important;
+  font-weight: 900 !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95) !important;
+}
+
+.trunk-root-plaque h4 span.member-lastname {
+  color: #FBBF24 !important;
+  font-weight: 800 !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95) !important;
+}
+
+.trunk-root-plaque h4 span.member-fallback {
+  color: #FFFDE6 !important;
+  font-weight: 900 !important;
+}
+
+/* Eliminate any trembling or jittering on hover completely (preserve smooth branch reveal animations) */
+[id^="member-card-"]:hover {
+  animation: none !important;
+}
+
+/* ========================================================================= */
+/* UNIFIED MODERN GLASS, TABULAR NUMERALS & SKELETON SHIMMER SYSTEM          */
+/* ========================================================================= */
+.glass-surface {
+  background: var(--glass-bg-light);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid var(--glass-border-light);
+}
+
+html.dark .glass-surface {
+  background: var(--glass-bg-dark);
+  border-color: var(--glass-border-dark);
+}
+
+.glass-bottom-bar {
+  background: rgba(253, 251, 247, 0.88);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border-top: 1px solid rgba(217, 207, 192, 0.72);
+  box-shadow: 0 -8px 28px -10px rgba(27, 67, 50, 0.12);
+}
+
+html.dark .glass-bottom-bar {
+  background: rgba(15, 23, 42, 0.88);
+  border-top-color: rgba(71, 85, 105, 0.52);
+  box-shadow: 0 -8px 28px -10px rgba(0, 0, 0, 0.55);
+}
+
+/* Consistent Tabular Numerals for financial tables, reports, KPIs & dates */
+table td,
+table th,
+.tabular-nums-all,
+[id^="charity-kpi-"],
+[id^="stats-panel-"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compositor-only smooth Skeleton Shimmer placeholder */
+@keyframes skeletonShimmer {
+  0% {
+    transform: translate3d(100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: rgba(214, 204, 189, 0.42);
+}
+
+html.dark .skeleton-shimmer {
+  background-color: rgba(51, 65, 85, 0.58);
+}
+
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translate3d(100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  animation: skeletonShimmer 1.45s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+html.dark .skeleton-shimmer::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.1) 50%,
+    transparent 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer::after {
+    animation: none !important;
+  }
+}
+
+html.lite-mode-active .skeleton-shimmer::after,
+.lite-mode-active .skeleton-shimmer::after {
+  animation: none !important;
+}
+
+/* Balanced display headings & refined smooth focus rings */
+h1, h2, .heading-balance {
+  text-wrap: balance;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(27, 67, 50, 0.55);
+  outline-offset: 2px;
+}
+
+html.dark button:focus-visible,
+html.dark a:focus-visible,
+html.dark input:focus-visible,
+html.dark select:focus-visible,
+html.dark textarea:focus-visible {
+  outline-color: rgba(245, 196, 81, 0.65);
+}
+
+/* Mobile bottom bar safe spacing for scrollable workspaces */
+@media (max-width: 1279px) {
+  #reports-scroll-body,
+  #management-scroll-body {
+    padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+
+html.compact-nav-layout #reports-scroll-body,
+html.compact-nav-layout #management-scroll-body {
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px)) !important;
+}

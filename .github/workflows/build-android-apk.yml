@@ -1,0 +1,151 @@
+name: Build Offline Android APK (Capacitor API 36)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Compile Signed Android APK (Android 7 - Android 16 / API 36)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK Platform 36
+        run: |
+          SDK_MANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_MANAGER" ]; then
+            SDK_MANAGER="$(find "${ANDROID_HOME}" -name sdkmanager -type f | head -n 1)"
+          fi
+          set +o pipefail
+          yes | "$SDK_MANAGER" --licenses >/dev/null || true
+          set -o pipefail
+          "$SDK_MANAGER" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Install npm dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Sync web bundle into Capacitor Android
+        run: npx cap sync android
+
+      - name: Prepare Android signing keystore
+        id: keystore
+        env:
+          SECRET_KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KS_PATH="${{ runner.temp }}/sediqi-release.keystore"
+          if [ -n "$SECRET_KS_B64" ]; then
+            echo "$SECRET_KS_B64" | base64 --decode > "$KS_PATH"
+            echo "ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=${SECRET_KS_PASS}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=${SECRET_KEY_ALIAS:-sediqi}" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=${SECRET_KEY_PASS:-$SECRET_KS_PASS}" >> "$GITHUB_ENV"
+          else
+            GEN_PASS="SediqiTree2026!"
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -storepass "$GEN_PASS" \
+              -alias sediqi \
+              -keypass "$GEN_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Seddiqi Karian Family Tree, OU=Archive, O=Seddiqi, L=Karian, S=Fars, C=IR"
+            echo "ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=sediqi" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Read app version from src/version.ts
+        id: appver
+        run: |
+          VER="$(node <<'EOF'
+          const fs = require('fs');
+          const src = fs.readFileSync('src/version.ts', 'utf8');
+          const m = src.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+          process.stdout.write(m ? m[1].trim().replace(/[^a-zA-Z0-9._-]+/g, '-') : '');
+          EOF
+          )"
+          if [ -z "$VER" ]; then
+            VER="1.0.${{ github.run_number }}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Detected APK version: $VER"
+
+      - name: Build signed Release APK (minSdk 24 / targetSdk 36)
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ steps.appver.outputs.version }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify signed APK & prepare final output
+        run: |
+          mkdir -p release-apk
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "ERROR: Signed release APK not found at $APK_SRC"
+            ls -la android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          BT_DIR="${ANDROID_HOME}/build-tools/36.0.0"
+          "$BT_DIR/apksigner" verify --verbose --print-certs "$APK_SRC"
+          "$BT_DIR/aapt2" dump badging "$APK_SRC" | head -n 10
+          APK_DST="release-apk/shajareh-sediqi-offline-${{ steps.appver.outputs.version }}.apk"
+          cp "$APK_SRC" "$APK_DST"
+          ls -lh "$APK_DST"
+
+      - name: Upload Signed Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shajareh-sediqi-offline-apk-${{ steps.appver.outputs.version }}
+          path: release-apk/*.apk
+          retention-days: 90
+
+      - name: Publish direct APK download to GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ steps.appver.outputs.version }}"
+          APK_FILE="release-apk/shajareh-sediqi-offline-${{ steps.appver.outputs.version }}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --title "شجره‌نامه صدیقی — نسخه ${{ steps.appver.outputs.version }} (Capacitor)" \
+              --notes "فایل نصبی کامل و امضاشده اندروید (Capacitor) با پشتیبانی تماس تمام‌صفحه روی صفحه قفل، اندروید ۷ تا ۱۶."
+          fi || echo "::warning::Release upload skipped (check Settings > Actions > General > Read and write permissions). Download APK from the Artifacts section above."

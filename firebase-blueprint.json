@@ -1,0 +1,429 @@
+{
+  "entities": {
+    "Member": {
+      "title": "Member",
+      "description": "Family tree member document",
+      "properties": {
+        "id": { "type": "string" },
+        "firstName": { "type": "string" },
+        "lastName": { "type": "string" },
+        "gender": { "type": "string" },
+        "isDeceased": { "type": "boolean" },
+        "fatherId": { "type": "string" },
+        "motherId": { "type": "string" },
+        "spouseId": { "type": "string" },
+        "birthDate": { "type": "string" },
+        "deathDate": { "type": "string" },
+        "birthPlace": { "type": "string" },
+        "currentResidence": { "type": "string" },
+        "occupation": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatar": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "clan": { "type": "string" }
+      },
+      "required": ["id", "firstName", "lastName", "gender"]
+    },
+    "QuranSessionReport": {
+      "title": "QuranSessionReport",
+      "description": "Archived weekly Quran gathering session report record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "sessionNumber": { "type": "number" },
+        "dateStr": { "type": "string" },
+        "hostName": { "type": "string" },
+        "hostMemberId": { "type": "string" },
+        "location": { "type": "string" },
+        "totalAttended": { "type": "number" },
+        "oldestParticipant": { "type": "string" },
+        "oldestMemberId": { "type": "string" },
+        "youngestParticipant": { "type": "string" },
+        "youngestMemberId": { "type": "string" },
+        "startPage": { "type": "number" },
+        "endPage": { "type": "number" },
+        "summary": { "type": "string" },
+        "isHistoricalEntry": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "hostName", "totalAttended", "startPage", "endPage"]
+    },
+    "VideoAsset": {
+      "title": "VideoAsset",
+      "description": "Metadata manifest for host-uploaded video files backed up across restarts",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "size": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["fileName", "mimeType", "size", "chunkCount"]
+    },
+    "VideoChunk": {
+      "title": "VideoChunk",
+      "description": "Base64 slice of a host-uploaded video file for container persistence",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string" },
+        "index": { "type": "number" },
+        "data": { "type": "string" }
+      },
+      "required": ["fileName", "index", "data"]
+    },
+    "AnalyticsSummary": {
+      "title": "AnalyticsSummary",
+      "description": "Real server-aggregated site visit analytics (daily, monthly, yearly, recent devices)",
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "number" },
+        "trackingStartedAt": { "type": "string" },
+        "totalVisits": { "type": "number" },
+        "totalUniqueVisitors": { "type": "number" },
+        "lastVisitTime": { "type": "string" },
+        "dailyMap": { "type": "object" },
+        "monthlyMap": { "type": "object" },
+        "yearlyMap": { "type": "object" },
+        "recentLogs": { "type": "array" }
+      },
+      "required": ["schemaVersion", "totalVisits", "totalUniqueVisitors", "lastVisitTime"]
+    },
+    "AnalyticsVisitorIndex": {
+      "title": "AnalyticsVisitorIndex",
+      "description": "Bounded list of anonymous SHA-256 visitor hashes for unique visitor deduplication",
+      "type": "object",
+      "properties": {
+        "hashes": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["hashes"]
+    },
+    "ReunionSettings": {
+      "title": "ReunionSettings",
+      "description": "Shared cloud settings for the annual family reunion",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "dateStr": { "type": "string" },
+        "timeStr": { "type": "string" },
+        "targetIsoDate": { "type": "string" },
+        "location": { "type": "string" },
+        "venueAddress": { "type": "string" },
+        "maxCapacity": { "type": "number" },
+        "isRegistrationOpen": { "type": "boolean" },
+        "registrationDeadline": { "type": "string" },
+        "announcementText": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "ReunionAttendee": {
+      "title": "ReunionAttendee",
+      "description": "Family reunion RSVP attendee registration record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "clanOrBranch": { "type": "string" },
+        "guestCount": { "type": "number" },
+        "contact": { "type": "string" },
+        "message": { "type": "string" },
+        "registeredAt": { "type": "string" },
+        "status": { "type": "string" },
+        "rejectionReason": { "type": "string" },
+        "notes": { "type": "string" }
+      },
+      "required": ["id", "name", "clanOrBranch", "guestCount", "status"]
+    },
+    "ResemblanceVotes": {
+      "title": "ResemblanceVotes",
+      "description": "Shared crowd vote counts for facial resemblance comparisons",
+      "type": "object",
+      "properties": {
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "CharityFundMember": {
+      "title": "CharityFundMember",
+      "description": "Registered clan charity fund member with salted PBKDF2 password hash (never exposed publicly)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fullName": { "type": "string" },
+        "username": { "type": "string" },
+        "linkedTreeMemberId": { "type": "string" },
+        "phone": { "type": "string" },
+        "membershipPlan": { "type": "string" },
+        "commitmentAmount": { "type": "number" },
+        "status": { "type": "string" },
+        "joinedAt": { "type": "string" }
+      },
+      "required": ["id", "fullName", "username", "membershipPlan", "status"]
+    },
+    "CharityFundTransaction": {
+      "title": "CharityFundTransaction",
+      "description": "Charity fund receipt, donation, loan disbursement, installment repayment, or charitable grant",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "memberId": { "type": "string" },
+        "memberName": { "type": "string" },
+        "type": { "type": "string" },
+        "amount": { "type": "number" },
+        "dateStr": { "type": "string" },
+        "fundBucket": { "type": "string" },
+        "trackingCode": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "status": { "type": "string" },
+        "isConfidential": { "type": "boolean" },
+        "publicCategoryTitle": { "type": "string" },
+        "confidentialCaseCode": { "type": "string" },
+        "investigationCommittee": { "type": "object" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "type", "amount", "status"]
+    },
+    "CharityLoanRecord": {
+      "title": "CharityLoanRecord",
+      "description": "Qard al-Hasan interest-free loan or clan loan request and repayment tracker",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "borrowerMemberId": { "type": "string" },
+        "borrowerName": { "type": "string" },
+        "type": { "type": "string" },
+        "principalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "installmentCount": { "type": "number" },
+        "monthlyInstallmentAmount": { "type": "number" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "borrowerName", "type", "principalAmount", "status"]
+    },
+    "CommunityAd": {
+      "title": "CommunityAd",
+      "description": "Manager-published community advertisement supporting image, audio, or video media with SEO indexing flags",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "mediaType": { "type": "string" },
+        "mediaUrl": { "type": "string", "maxLength": 400000 },
+        "thumbnailUrl": { "type": "string", "maxLength": 400000 },
+        "ownerType": { "type": "string" },
+        "linkedMemberId": { "type": "string", "maxLength": 120 },
+        "advertiserName": { "type": "string", "maxLength": 140 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "contactWhatsapp": { "type": "string", "maxLength": 40 },
+        "websiteUrl": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "maxLength": 80 },
+        "keywords": { "type": "string", "maxLength": 400 },
+        "city": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string" },
+        "isFeatured": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "allowGoogleIndexing": { "type": "boolean" },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "endDate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "title", "mediaType", "mediaUrl", "advertiserName", "status"]
+    },
+    "CommunityAdsSettings": {
+      "title": "CommunityAdsSettings",
+      "description": "Global display, media, and Google SEO settings for the Your Ads section",
+      "type": "object",
+      "properties": {
+        "sectionTitle": { "type": "string", "maxLength": 120 },
+        "sectionSubtitle": { "type": "string", "maxLength": 240 },
+        "maxDisplayedAds": { "type": "number" },
+        "enableGoogleSeo": { "type": "boolean" },
+        "seoTitle": { "type": "string", "maxLength": 140 },
+        "seoDescription": { "type": "string", "maxLength": 320 },
+        "seoKeywords": { "type": "string", "maxLength": 500 },
+        "allowImageAds": { "type": "boolean" },
+        "allowAudioAds": { "type": "boolean" },
+        "allowVideoAds": { "type": "boolean" },
+        "showAdvertiserContact": { "type": "boolean" },
+        "showCategoryFilter": { "type": "boolean" },
+        "showTreeMemberBadge": { "type": "boolean" },
+        "defaultCtaLabel": { "type": "string", "maxLength": 80 },
+        "announcementText": { "type": "string", "maxLength": 600 },
+        "adminContactPhone": { "type": "string", "maxLength": 40 },
+        "layoutStyle": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "ChatSettings": {
+      "title": "ChatSettings",
+      "description": "Super-admin-managed configuration for Family Chat & Group Messaging",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "allowDirectChats": { "type": "boolean" },
+        "allowGroupCreation": { "type": "boolean" },
+        "allowReplies": { "type": "boolean" },
+        "allowMessageDeletion": { "type": "boolean" },
+        "readOnlyMode": { "type": "boolean" },
+        "requireTreeMemberLink": { "type": "boolean" },
+        "maxGroupMembers": { "type": "number" },
+        "maxMessageLength": { "type": "number" },
+        "welcomeNotice": { "type": "string", "maxLength": 400 },
+        "pinnedAnnouncement": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "ChatProfile": {
+      "title": "ChatProfile",
+      "description": "Public display profile for a family chat participant (no password hashes or private PII)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "username": { "type": "string", "maxLength": 40 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "linkedMemberId": { "type": "string", "maxLength": 80 },
+        "isProtectedFemale": { "type": "boolean" },
+        "bio": { "type": "string", "maxLength": 220 },
+        "statusNote": { "type": "string", "maxLength": 80 },
+        "avatarColor": { "type": "string" },
+        "role": { "type": "string" },
+        "status": { "type": "string" },
+        "lastSeenAt": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "username", "displayName", "role", "status", "createdAt"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Direct 1-to-1 or group chat room with bounded participantIds (<= 50)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "creatorId": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "adminIds": { "type": "array" },
+        "directKey": { "type": "string", "maxLength": 180 },
+        "lastMessageText": { "type": "string", "maxLength": 140 },
+        "lastMessageSenderName": { "type": "string", "maxLength": 80 },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string" },
+        "pinnedMessageId": { "type": "string", "maxLength": 80 },
+        "pinnedMessageText": { "type": "string", "maxLength": 160 },
+        "pinnedMessageSenderName": { "type": "string", "maxLength": 80 },
+        "memberCount": { "type": "number" },
+        "isArchived": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "type", "title", "creatorId", "participantIds", "adminIds", "memberCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Paginated message inside a chat room subcollection",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "roomId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "senderMemberId": { "type": "string", "maxLength": 80 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "type": { "type": "string" },
+        "replyToId": { "type": "string", "maxLength": 80 },
+        "replyToText": { "type": "string", "maxLength": 140 },
+        "replyToSenderName": { "type": "string", "maxLength": 80 },
+        "reactions": { "type": "object" },
+        "isEdited": { "type": "boolean" },
+        "isPinned": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "roomId", "senderId", "senderName", "text", "type", "createdAt"]
+    },
+    "ChatReadState": {
+      "title": "ChatReadState",
+      "description": "Per-participant last-read timestamp for unread counters",
+      "type": "object",
+      "properties": {
+        "profileId": { "type": "string" },
+        "roomId": { "type": "string" },
+        "lastReadAt": { "type": "string" }
+      },
+      "required": ["profileId", "roomId", "lastReadAt"]
+    }
+  },
+  "firestore": {
+    "/members/{memberId}": {
+      "entity": "Member",
+      "schemaValidation": false,
+      "rules": {
+        "read": "true",
+        "write": "true"
+      }
+    },
+    "/quran_session_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/QuranSessionReport" },
+      "description": "Archive of current and historical weekly Quran gathering reports"
+    },
+    "/reunion_attendees/{attendeeId}": {
+      "schema": { "$ref": "#/entities/ReunionAttendee" },
+      "description": "Shared attendee registrations and committee approval statuses for annual family reunion"
+    },
+    "/charity_fund_members/{memberId}": {
+      "schema": { "$ref": "#/entities/CharityFundMember" },
+      "description": "Clan charity fund member directory and plan preferences (credentials redacted from public reads)"
+    },
+    "/charity_fund_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/CharityFundTransaction" },
+      "description": "Financial ledger entries for membership dues, charity grants, and loan repayments"
+    },
+    "/charity_fund_loans/{loanId}": {
+      "schema": { "$ref": "#/entities/CharityLoanRecord" },
+      "description": "Qard al-Hasan & loan records for clan members"
+    },
+    "/video_assets/{fileName}": {
+      "schema": { "$ref": "#/entities/VideoAsset" },
+      "description": "Manifest metadata for uploaded videos stored on host"
+    },
+    "/video_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/VideoChunk" },
+      "description": "Chunked video binary slices for container restart recovery"
+    },
+    "/analytics_visits/{docId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSummary" },
+      "description": "Aggregated real visit analytics summary and anonymous visitor deduplication index"
+    },
+    "/community_ads/{adId}": {
+      "schema": { "$ref": "#/entities/CommunityAd" },
+      "description": "Manager-published community advertisements (image, audio, video) for family members and external advertisers"
+    },
+    "/chat_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/ChatProfile" },
+      "description": "Public display profiles for registered family chat members (credentials isolated in chat_credentials)"
+    },
+    "/chat_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Direct and group chat rooms with bounded participant lists"
+    },
+    "/chat_rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Paginated message subcollection for each chat room"
+    },
+    "/chat_rooms/{roomId}/read_states/{profileId}": {
+      "schema": { "$ref": "#/entities/ChatReadState" },
+      "description": "Per-user read timestamp markers inside each chat room"
+    }
+  }
+}

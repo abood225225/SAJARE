@@ -1,0 +1,11 @@
+{
+  "name": "Remix شجره‌نامه خانوادگی صدیقی",
+  "description": "یک برنامه تعاملی و زیبا برای ثبت، ویرایش و مشاهده شجره‌نامه خانوادگی خاندان صدیقی کاریان به همراه نمودار درختی، گزارش‌های آماری و گاه‌شمار رویدادها.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

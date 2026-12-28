@@ -1,0 +1,287 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper validators for hardened Family Chat collections
+    function isValidChatId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 120 && id.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function isValidIsoStr(val) {
+      return val is string && val.size() >= 10 && val.size() <= 40;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // 1. Public Chat Profiles (NO password hashes or private PII allowed!)
+    match /chat_profiles/{profileId} {
+      allow get: if isValidChatId(profileId);
+      allow list: if true;
+      allow create: if isValidChatId(profileId)
+        && request.resource.data.keys().hasAll(['id', 'username', 'displayName', 'role', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly([
+          'id', 'username', 'displayName', 'linkedMemberId', 'isProtectedFemale',
+          'bio', 'statusNote', 'avatarColor',
+          'e2eePublicKey', 'e2eeFingerprint', 'e2eeUpdatedAt',
+          'role', 'status', 'lastSeenAt', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.id == profileId
+        && request.resource.data.username is string
+        && request.resource.data.username.size() >= 3
+        && request.resource.data.username.size() <= 40
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2
+        && request.resource.data.displayName.size() <= 80
+        && request.resource.data.role in ['member', 'admin']
+        && request.resource.data.status in ['active', 'muted', 'suspended']
+        && isValidIsoStr(request.resource.data.createdAt)
+        && isOptStr(request.resource.data, 'linkedMemberId', 80)
+        && isOptStr(request.resource.data, 'bio', 220)
+        && isOptStr(request.resource.data, 'statusNote', 80)
+        && isOptStr(request.resource.data, 'e2eePublicKey', 600)
+        && isOptStr(request.resource.data, 'e2eeFingerprint', 60)
+        && isOptStr(request.resource.data, 'e2eeUpdatedAt', 40)
+        && (!('avatarColor' in request.resource.data) || request.resource.data.avatarColor in ['emerald', 'amber', 'teal', 'indigo', 'rose', 'slate'])
+        && (!('isProtectedFemale' in request.resource.data) || request.resource.data.isProtectedFemale is bool);
+
+      allow update: if isValidChatId(profileId)
+        && request.resource.data.keys().hasOnly([
+          'id', 'username', 'displayName', 'linkedMemberId', 'isProtectedFemale',
+          'bio', 'statusNote', 'avatarColor',
+          'e2eePublicKey', 'e2eeFingerprint', 'e2eeUpdatedAt',
+          'role', 'status', 'lastSeenAt', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'linkedMemberId', 'isProtectedFemale',
+          'bio', 'statusNote', 'avatarColor',
+          'e2eePublicKey', 'e2eeFingerprint', 'e2eeUpdatedAt',
+          'status', 'role', 'lastSeenAt', 'updatedAt'
+        ])
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.username == resource.data.username
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2
+        && request.resource.data.displayName.size() <= 80
+        && isOptStr(request.resource.data, 'bio', 220)
+        && isOptStr(request.resource.data, 'statusNote', 80)
+        && isOptStr(request.resource.data, 'e2eePublicKey', 600)
+        && isOptStr(request.resource.data, 'e2eeFingerprint', 60)
+        && isOptStr(request.resource.data, 'e2eeUpdatedAt', 40)
+        && (!('avatarColor' in request.resource.data) || request.resource.data.avatarColor in ['emerald', 'amber', 'teal', 'indigo', 'rose', 'slate'])
+        && request.resource.data.status in ['active', 'muted', 'suspended']
+        && request.resource.data.role in ['member', 'admin'];
+
+      allow delete: if false;
+    }
+
+    // 2. Isolated Chat Credentials (PBKDF2 hash + salt only; block enumeration/listing)
+    match /chat_credentials/{profileId} {
+      allow list: if false;
+      allow get: if isValidChatId(profileId);
+      allow create, update: if isValidChatId(profileId)
+        && request.resource.data.keys().hasAll(['profileId', 'username', 'salt', 'passwordHash', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['profileId', 'username', 'salt', 'passwordHash', 'updatedAt'])
+        && request.resource.data.profileId == profileId
+        && request.resource.data.username is string
+        && request.resource.data.username.size() >= 3
+        && request.resource.data.username.size() <= 40
+        && request.resource.data.salt is string
+        && request.resource.data.salt.size() >= 16
+        && request.resource.data.salt.size() <= 128
+        && request.resource.data.passwordHash is string
+        && request.resource.data.passwordHash.size() >= 32
+        && request.resource.data.passwordHash.size() <= 256
+        && isValidIsoStr(request.resource.data.updatedAt);
+      allow delete: if false;
+    }
+
+    // 3. Chat Rooms (direct & group; strictly bounded participant arrays <= 50)
+    match /chat_rooms/{roomId} {
+      allow get: if isValidChatId(roomId);
+      allow list: if true;
+      allow create: if isValidChatId(roomId)
+        && request.resource.data.keys().hasAll([
+          'id', 'type', 'title', 'creatorId', 'participantIds', 'adminIds', 'memberCount', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'id', 'type', 'title', 'description', 'creatorId', 'participantIds',
+          'participantNames', 'adminIds', 'directKey', 'lastMessageText',
+          'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
+          'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+          'e2eeEnvelopes', 'memberCount', 'isArchived', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.id == roomId
+        && request.resource.data.type in ['direct', 'group']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 100
+        && isOptStr(request.resource.data, 'description', 300)
+        && request.resource.data.creatorId is string
+        && request.resource.data.participantIds is list
+        && request.resource.data.participantIds.size() >= 1
+        && request.resource.data.participantIds.size() <= 50
+        && request.resource.data.adminIds is list
+        && request.resource.data.adminIds.size() >= 1
+        && request.resource.data.adminIds.size() <= 10
+        && request.resource.data.memberCount is int
+        && request.resource.data.memberCount >= 1
+        && request.resource.data.memberCount <= 50
+        && isOptStr(request.resource.data, 'lastMessageText', 140)
+        && isOptStr(request.resource.data, 'lastMessageSenderName', 80)
+        && isOptStr(request.resource.data, 'pinnedMessageId', 80)
+        && isOptStr(request.resource.data, 'pinnedMessageText', 160)
+        && isOptStr(request.resource.data, 'pinnedMessageSenderName', 80)
+        && isOptStr(request.resource.data, 'directKey', 180)
+        && isValidIsoStr(request.resource.data.createdAt)
+        && isValidIsoStr(request.resource.data.updatedAt);
+
+      allow update: if isValidChatId(roomId)
+        && request.resource.data.keys().hasOnly([
+          'id', 'type', 'title', 'description', 'creatorId', 'participantIds',
+          'participantNames', 'adminIds', 'directKey', 'lastMessageText',
+          'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
+          'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+          'e2eeEnvelopes', 'memberCount', 'isArchived', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'description', 'participantIds', 'participantNames', 'adminIds',
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId',
+          'lastMessageAt', 'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName',
+          'e2eeEnvelopes', 'memberCount', 'isArchived', 'updatedAt'
+        ])
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.type == resource.data.type
+        && request.resource.data.creatorId == resource.data.creatorId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 100
+        && isOptStr(request.resource.data, 'description', 300)
+        && request.resource.data.participantIds is list
+        && request.resource.data.participantIds.size() >= 1
+        && request.resource.data.participantIds.size() <= 50
+        && request.resource.data.adminIds is list
+        && request.resource.data.adminIds.size() <= 10
+        && request.resource.data.memberCount is int
+        && request.resource.data.memberCount >= 1
+        && request.resource.data.memberCount <= 50
+        && isOptStr(request.resource.data, 'lastMessageText', 140)
+        && isOptStr(request.resource.data, 'lastMessageSenderName', 80)
+        && isOptStr(request.resource.data, 'pinnedMessageId', 80)
+        && isOptStr(request.resource.data, 'pinnedMessageText', 160)
+        && isOptStr(request.resource.data, 'pinnedMessageSenderName', 80);
+
+      allow delete: if isValidChatId(roomId);
+
+      // 3a. Messages Subcollection (paginated, length-bounded)
+      match /messages/{messageId} {
+        allow get: if isValidChatId(roomId) && isValidChatId(messageId);
+        allow list: if isValidChatId(roomId);
+        allow create: if isValidChatId(roomId) && isValidChatId(messageId)
+          && request.resource.data.keys().hasAll([
+            'id', 'roomId', 'senderId', 'senderName', 'text', 'type', 'createdAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'id', 'roomId', 'senderId', 'senderName', 'senderMemberId',
+            'text', 'type', 'attachment', 'replyToId', 'replyToText', 'replyToSenderName',
+            'reactions', 'isEdited', 'isPinned', 'isDeleted', 'isEncrypted', 'createdAt', 'updatedAt'
+          ])
+          && request.resource.data.id == messageId
+          && request.resource.data.roomId == roomId
+          && request.resource.data.senderId is string
+          && request.resource.data.senderId.size() >= 3
+          && request.resource.data.senderId.size() <= 80
+          && request.resource.data.senderName is string
+          && request.resource.data.senderName.size() >= 1
+          && request.resource.data.senderName.size() <= 80
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 8000
+          && request.resource.data.type in ['text', 'system', 'image', 'video', 'audio', 'file', 'location', 'contact']
+          && isOptStr(request.resource.data, 'senderMemberId', 80)
+          && isOptStr(request.resource.data, 'replyToId', 80)
+          && isOptStr(request.resource.data, 'replyToText', 140)
+          && isOptStr(request.resource.data, 'replyToSenderName', 80)
+          && (!('reactions' in request.resource.data) || request.resource.data.reactions is map)
+          && (!('isEdited' in request.resource.data) || request.resource.data.isEdited is bool)
+          && (!('isPinned' in request.resource.data) || request.resource.data.isPinned is bool)
+          && (!('isEncrypted' in request.resource.data) || request.resource.data.isEncrypted is bool)
+          && isValidIsoStr(request.resource.data.createdAt);
+
+        allow update: if isValidChatId(roomId) && isValidChatId(messageId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'text', 'reactions', 'isEdited', 'isPinned', 'isDeleted', 'isEncrypted', 'updatedAt'
+          ])
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.roomId == resource.data.roomId
+          && request.resource.data.senderId == resource.data.senderId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 8000
+          && (!('reactions' in request.resource.data) || (request.resource.data.reactions is map && request.resource.data.reactions.size() <= 12))
+          && (!('isEdited' in request.resource.data) || request.resource.data.isEdited is bool)
+          && (!('isPinned' in request.resource.data) || request.resource.data.isPinned is bool)
+          && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted is bool)
+          && (!('isEncrypted' in request.resource.data) || request.resource.data.isEncrypted is bool);
+
+        allow delete: if isValidChatId(roomId) && isValidChatId(messageId);
+      }
+
+      // 3b. Read States Subcollection (per-user unread marker)
+      match /read_states/{profileId} {
+        allow get: if isValidChatId(roomId) && isValidChatId(profileId);
+        allow list: if isValidChatId(roomId);
+        allow create, update: if isValidChatId(roomId) && isValidChatId(profileId)
+          && request.resource.data.keys().hasAll(['profileId', 'roomId', 'lastReadAt'])
+          && request.resource.data.keys().hasOnly(['profileId', 'roomId', 'lastReadAt'])
+          && request.resource.data.profileId == profileId
+          && request.resource.data.roomId == roomId
+          && isValidIsoStr(request.resource.data.lastReadAt);
+        allow delete: if isValidChatId(roomId) && isValidChatId(profileId);
+      }
+    }
+
+    // 4. Super-Admin Chat Settings document (strict schema validation)
+    match /app_settings/chat_settings {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly([
+          'enabled', 'allowDirectChats', 'allowGroupCreation', 'allowReplies',
+          'allowMessageDeletion', 'allowCalls', 'callRelayMode',
+          'customTurnUrl', 'customTurnUsername', 'customTurnCredential',
+          'readOnlyMode', 'requireTreeMemberLink', 'hideProtectedFemalesWhenLocked',
+          'maxGroupMembers', 'maxMessageLength', 'welcomeNotice',
+          'pinnedAnnouncement', 'updatedAt'
+        ])
+        && (!('enabled' in request.resource.data) || request.resource.data.enabled is bool)
+        && (!('allowDirectChats' in request.resource.data) || request.resource.data.allowDirectChats is bool)
+        && (!('allowGroupCreation' in request.resource.data) || request.resource.data.allowGroupCreation is bool)
+        && (!('allowReplies' in request.resource.data) || request.resource.data.allowReplies is bool)
+        && (!('allowMessageDeletion' in request.resource.data) || request.resource.data.allowMessageDeletion is bool)
+        && (!('allowCalls' in request.resource.data) || request.resource.data.allowCalls is bool)
+        && (!('callRelayMode' in request.resource.data) || request.resource.data.callRelayMode in ['auto', 'domestic_host', 'webrtc'])
+        && isOptStr(request.resource.data, 'customTurnUrl', 400)
+        && isOptStr(request.resource.data, 'customTurnUsername', 200)
+        && isOptStr(request.resource.data, 'customTurnCredential', 300)
+        && (!('readOnlyMode' in request.resource.data) || request.resource.data.readOnlyMode is bool)
+        && (!('requireTreeMemberLink' in request.resource.data) || request.resource.data.requireTreeMemberLink is bool)
+        && (!('hideProtectedFemalesWhenLocked' in request.resource.data) || request.resource.data.hideProtectedFemalesWhenLocked is bool)
+        && (!('maxGroupMembers' in request.resource.data) || (request.resource.data.maxGroupMembers is int && request.resource.data.maxGroupMembers >= 2 && request.resource.data.maxGroupMembers <= 50))
+        && (!('maxMessageLength' in request.resource.data) || (request.resource.data.maxMessageLength is int && request.resource.data.maxMessageLength >= 100 && request.resource.data.maxMessageLength <= 2000))
+        && isOptStr(request.resource.data, 'welcomeNotice', 400)
+        && isOptStr(request.resource.data, 'pinnedAnnouncement', 500);
+      allow delete: if false;
+    }
+
+    // Preserve existing legacy app collections (non-chat) untouched without shadowing app_settings/chat_settings
+    match /{collectionName}/{docId} {
+      allow read, write: if !(collectionName in ['chat_profiles', 'chat_credentials', 'chat_rooms'])
+        && !(collectionName == 'app_settings' && docId == 'chat_settings');
+    }
+    match /{collectionName}/{docId}/{rest=**} {
+      allow read, write: if !(collectionName in ['chat_profiles', 'chat_credentials', 'chat_rooms']);
+    }
+  }
+}
+

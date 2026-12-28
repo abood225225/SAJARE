@@ -1,0 +1,177 @@
+package app.sediqi.familytree;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
+
+/**
+ * Direct HTTPS signaling helper communicating with the user's own Iranian PHP host.
+ * Zero Google/FCM dependency and works without VPN.
+ */
+public final class CallNetworkHelper {
+
+    public static final class IncomingCallInfo {
+        public final String callId;
+        public final String callerName;
+        public final String kind;
+        public final String roomId;
+
+        public IncomingCallInfo(String callId, String callerName, String kind, String roomId) {
+            this.callId = callId;
+            this.callerName = callerName;
+            this.kind = kind;
+            this.roomId = roomId;
+        }
+    }
+
+    public static final class PollResult {
+        public final IncomingCallInfo ringingCall;
+        public final Set<String> activeRingingIds;
+        public final boolean authFailed;
+
+        public PollResult(IncomingCallInfo ringingCall, Set<String> activeRingingIds, boolean authFailed) {
+            this.ringingCall = ringingCall;
+            this.activeRingingIds = activeRingingIds;
+            this.authFailed = authFailed;
+        }
+    }
+
+    private CallNetworkHelper() {}
+
+    public static PollResult pollIncomingCall(Context ctx) {
+        String baseUrl = CallPrefs.getBaseUrl(ctx);
+        String token = CallPrefs.getAuthToken(ctx);
+        String profileId = CallPrefs.getProfileId(ctx);
+        Set<String> ringingIds = new HashSet<>();
+
+        if (baseUrl.isEmpty() || token.isEmpty() || profileId.isEmpty()) {
+            return new PollResult(null, ringingIds, false);
+        }
+
+        HttpURLConnection conn = null;
+        try {
+            String endpoint = baseUrl + "/api/cloud-relay.php?action=chat_call_poll&_t=" + System.currentTimeMillis();
+            URL url = new URL(endpoint);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestProperty("X-Auth-Token", token);
+            conn.setRequestProperty("Accept", "application/json");
+
+            int code = conn.getResponseCode();
+            if (code == 401 || code == 403) {
+                return new PollResult(null, ringingIds, true);
+            }
+            if (code < 200 || code >= 300) {
+                return new PollResult(null, ringingIds, false);
+            }
+
+            String body = readStream(conn.getInputStream());
+            JSONObject root = new JSONObject(body);
+            if (!root.optBoolean("ok", false)) {
+                return new PollResult(null, ringingIds, false);
+            }
+
+            JSONArray calls = root.optJSONArray("calls");
+            if (calls == null) {
+                return new PollResult(null, ringingIds, false);
+            }
+
+            IncomingCallInfo firstRinging = null;
+            for (int i = 0; i < calls.length(); i++) {
+                JSONObject c = calls.optJSONObject(i);
+                if (c == null) continue;
+                String status = c.optString("status", "");
+                String calleeId = c.optString("calleeId", "");
+                String callId = c.optString("id", "");
+                if ("ringing".equals(status) && profileId.equals(calleeId) && !callId.isEmpty()) {
+                    ringingIds.add(callId);
+                    if (firstRinging == null && !CallPrefs.isCallDismissed(ctx, callId)) {
+                        String callerName = c.optString("callerName", "عضو خانواده");
+                        if (callerName.trim().isEmpty()) callerName = "عضو خانواده";
+                        String kind = "video".equals(c.optString("kind", "audio")) ? "video" : "audio";
+                        String roomId = c.optString("roomId", "");
+                        firstRinging = new IncomingCallInfo(callId, callerName, kind, roomId);
+                    }
+                }
+            }
+            return new PollResult(firstRinging, ringingIds, false);
+        } catch (Exception ignored) {
+            return new PollResult(null, ringingIds, false);
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    public static void declineCallAsync(Context ctx, String callId) {
+        if (callId == null || callId.trim().isEmpty()) return;
+        final String baseUrl = CallPrefs.getBaseUrl(ctx);
+        final String token = CallPrefs.getAuthToken(ctx);
+        if (baseUrl.isEmpty() || token.isEmpty()) return;
+        final String targetId = callId.trim();
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String endpoint = baseUrl + "/api/cloud-relay.php?action=chat_call_end";
+                URL url = new URL(endpoint);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                conn.setRequestProperty("Authorization", "Bearer " + token);
+                conn.setRequestProperty("X-Auth-Token", token);
+
+                JSONObject payload = new JSONObject();
+                payload.put("callId", targetId);
+                payload.put("status", "rejected");
+                byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                    os.flush();
+                }
+                conn.getResponseCode();
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) {
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {}
+                }
+            }
+        }).start();
+    }
+
+    private static String readStream(InputStream is) throws Exception {
+        if (is == null) return "";
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+        }
+        return sb.toString();
+    }
+}
