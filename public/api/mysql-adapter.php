@@ -481,6 +481,69 @@ function mysqlClearCollection(PDO $pdo, $col) {
     $stmt->execute([$safeCol]);
 }
 
+function mysqlTryInsertDocIfAbsent(PDO $pdo, $col, $docId, array $data) {
+    $safeCol = mysqlSafeCollectionName($col);
+    $safeId = mysqlSafeDocId($docId);
+    [$statusIdx, $sortTs] = mysqlExtractIndexFields($safeCol, $data);
+    $json = mysqlJsonEncode($data);
+    $nowSql = gmdate('Y-m-d H:i:s');
+    try {
+        $stmt = $pdo->prepare(
+            'INSERT INTO shajareh_records (collection_name, doc_id, status_idx, sort_ts, data_json, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([$safeCol, $safeId, $statusIdx, $sortTs, $json, $nowSql]);
+        return true;
+    } catch (PDOException $e) {
+        $sqlState = (string)$e->getCode();
+        $errInfo = is_array($e->errorInfo ?? null) ? $e->errorInfo : [];
+        $driverCode = isset($errInfo[1]) ? (int)$errInfo[1] : 0;
+        $msg = strtolower((string)$e->getMessage());
+        if (
+            $sqlState === '23000' ||
+            $sqlState === '23505' ||
+            $driverCode === 1062 ||
+            $driverCode === 19 ||
+            strpos($msg, 'duplicate') !== false ||
+            strpos($msg, 'unique constraint') !== false
+        ) {
+            return false;
+        }
+        throw $e;
+    }
+}
+
+function mysqlBatchGetDocs(PDO $pdo, $col, array $docIds) {
+    $out = [];
+    if (empty($docIds)) return $out;
+    $safeCol = mysqlSafeCollectionName($col);
+    $cleanIds = [];
+    foreach ($docIds as $id) {
+        $s = trim((string)$id);
+        if ($s !== '' && strlen($s) <= 191) {
+            $cleanIds[$s] = $s;
+        }
+    }
+    if (empty($cleanIds)) return $out;
+    $chunks = array_chunk(array_values($cleanIds), 100);
+    foreach ($chunks as $chunk) {
+        $placeholders = implode(',', array_fill(0, count($chunk), '?'));
+        $params = array_merge([$safeCol], $chunk);
+        $stmt = $pdo->prepare(
+            "SELECT doc_id, data_json FROM shajareh_records
+             WHERE collection_name = ? AND doc_id IN ($placeholders)"
+        );
+        $stmt->execute($params);
+        while ($row = $stmt->fetch()) {
+            $decoded = json_decode($row['data_json'], true);
+            if (is_array($decoded)) {
+                $out[(string)$row['doc_id']] = $decoded;
+            }
+        }
+    }
+    return $out;
+}
+
 function mysqlBatchSetDocs(PDO $pdo, $col, array $docsById, $merge = false) {
     if (empty($docsById)) return;
     $safeCol = mysqlSafeCollectionName($col);

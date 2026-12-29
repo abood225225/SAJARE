@@ -497,7 +497,7 @@ function memberHasMediaPlaceholder($memberData) {
     return false;
 }
 
-function restoreOmittedMediaBeforeSaveUniversal($memberData, $pdo = null) {
+function restoreOmittedMediaBeforeSaveUniversal($memberData, $pdo = null, $prefetchedById = null) {
     if (!is_array($memberData)) return $memberData;
     $omitted = isset($memberData['_omittedMediaFields']) && is_array($memberData['_omittedMediaFields'])
         ? $memberData['_omittedMediaFields']
@@ -522,7 +522,12 @@ function restoreOmittedMediaBeforeSaveUniversal($memberData, $pdo = null) {
     }
 
     try {
-        $live = $pdo ? mysqlGetDoc($pdo, 'members', (string)$memberData['id']) : fsGetDoc('members', (string)$memberData['id']);
+        $docId = (string)$memberData['id'];
+        if (is_array($prefetchedById)) {
+            $live = isset($prefetchedById[$docId]) && is_array($prefetchedById[$docId]) ? $prefetchedById[$docId] : null;
+        } else {
+            $live = $pdo ? mysqlGetDoc($pdo, 'members', $docId) : fsGetDoc('members', $docId);
+        }
         if (is_array($live)) {
             foreach ($omitted as $field) {
                 $f = (string)$field;
@@ -2010,10 +2015,17 @@ if ($action === 'write' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             case 'save_members_batch':
                 $list = isset($payload['members']) && is_array($payload['members']) ? $payload['members'] : [];
                 if ($pdo) {
+                    $batchIds = [];
+                    foreach ($list as $m) {
+                        if (is_array($m) && !empty($m['id'])) {
+                            $batchIds[] = (string)$m['id'];
+                        }
+                    }
+                    $prefetched = mysqlBatchGetDocs($pdo, 'members', $batchIds);
                     $byId = [];
                     foreach ($list as $m) {
                         if (is_array($m) && !empty($m['id'])) {
-                            $cleaned = restoreOmittedMediaBeforeSaveUniversal($m, $pdo);
+                            $cleaned = restoreOmittedMediaBeforeSaveUniversal($m, $pdo, $prefetched);
                             $byId[(string)$cleaned['id']] = $cleaned;
                         }
                     }
@@ -2070,11 +2082,21 @@ if ($action === 'write' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 $clearExisting = !empty($payload['clearExisting']);
                 if ($pdo) {
                     if ($clearExisting) mysqlClearCollection($pdo, 'members');
+                    $prefetched = [];
+                    if (!$clearExisting) {
+                        $batchIds = [];
+                        foreach ($membersObj as $id => $m) {
+                            if (is_array($m)) {
+                                $batchIds[] = !empty($m['id']) ? (string)$m['id'] : (string)$id;
+                            }
+                        }
+                        $prefetched = mysqlBatchGetDocs($pdo, 'members', $batchIds);
+                    }
                     $byId = [];
                     foreach ($membersObj as $id => $m) {
                         if (is_array($m)) {
                             $m['id'] = !empty($m['id']) ? (string)$m['id'] : (string)$id;
-                            $byId[(string)$id] = $clearExisting ? $m : restoreOmittedMediaBeforeSaveUniversal($m, $pdo);
+                            $byId[(string)$id] = $clearExisting ? $m : restoreOmittedMediaBeforeSaveUniversal($m, $pdo, $prefetched);
                         }
                     }
                     mysqlBatchSetDocs($pdo, 'members', $byId, false);
@@ -3336,6 +3358,21 @@ if (strpos($action, 'chat_') === 0) {
 
             $nowIso = gmdate('c');
             $profileId = phpChatGenId('chat');
+            $usernameLockKey = 'u_' . sha1($username);
+            $acquiredLock = false;
+
+            // Atomic PRIMARY KEY reservation eliminates concurrent duplicate-username races
+            if ($pdo) {
+                $acquiredLock = mysqlTryInsertDocIfAbsent($pdo, 'chat_usernames', $usernameLockKey, [
+                    'username' => $username,
+                    'profileId' => $profileId,
+                    'createdAt' => $nowIso,
+                ]);
+                if (!$acquiredLock) {
+                    jsonExit(['ok' => false, 'error' => 'این نام کاربری قبلاً انتخاب شده است. نام دیگری وارد کنید.'], 409);
+                }
+            }
+
             $palette = ['emerald', 'amber', 'teal', 'indigo', 'rose', 'slate'];
             $avatarColor = $palette[abs(crc32($username)) % count($palette)];
             $h = phpHashPasswordPBKDF2($password);
@@ -3367,9 +3404,18 @@ if (strpos($action, 'chat_') === 0) {
                 $cred['managerEncryptedPassword'] = $managerEncryptedPassword;
             }
 
-            $chatSetDoc('chat_profiles', $profileId, $profile, false);
-            $chatSetDoc('chat_credentials', $profileId, $cred, false);
-            if ($pdo) mysqlBumpRevision($pdo, 'chat_register', false);
+            try {
+                $chatSetDoc('chat_profiles', $profileId, $profile, false);
+                $chatSetDoc('chat_credentials', $profileId, $cred, false);
+                if ($pdo) mysqlBumpRevision($pdo, 'chat_register', false);
+            } catch (Throwable $regErr) {
+                if ($pdo && $acquiredLock) {
+                    try {
+                        mysqlDeleteDoc($pdo, 'chat_usernames', $usernameLockKey);
+                    } catch (Throwable $cleanupErr) {}
+                }
+                throw $regErr;
+            }
 
             $token = phpSignScopedToken(['scope' => 'chat_member', 'profileId' => $profileId, 'username' => $username], $secret, 2592000);
             jsonExit(['ok' => true, 'profile' => $profile, 'token' => $token, 'storageEngine' => $storageEngine]);

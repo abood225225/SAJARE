@@ -1611,6 +1611,35 @@ export async function writeViaServerRelay(action: string, payload: any): Promise
     throw new Error('Quota exceeded');
   }
   const sanitized = deepSanitize(payload);
+
+  // Chunk large save_all_members payloads when syncing to the personal PHP host
+  // so shared hosting limits (post_max_size / HTTP 413 / memory_limit / timeout) never fail a bulk save.
+  if (
+    action === 'save_all_members' &&
+    (dedicatedHostMysqlActive || !sameOriginPhpRelayUnsupported) &&
+    sanitized &&
+    typeof sanitized.members === 'object' &&
+    sanitized.members !== null
+  ) {
+    const entries = Object.entries(sanitized.members as Record<string, any>);
+    const CHUNK_SIZE = 35;
+    if (entries.length > CHUNK_SIZE && (dedicatedHostMysqlActive || sameOriginNodeApiUnsupported)) {
+      const clearFirst = Boolean(sanitized.clearExisting);
+      for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
+        const slice = entries.slice(i, i + CHUNK_SIZE);
+        if (i === 0 && clearFirst) {
+          const firstMap: Record<string, any> = {};
+          for (const [k, v] of slice) firstMap[k] = v;
+          await writeViaServerRelay('save_all_members', { members: firstMap, clearExisting: true });
+        } else {
+          const chunkList = slice.map(([id, m]) => ({ ...(m && typeof m === 'object' ? m : {}), id }));
+          await writeViaServerRelay('save_members_batch', { members: chunkList });
+        }
+      }
+      return;
+    }
+  }
+
   const reqBody = JSON.stringify({ action, payload: sanitized });
   const isHeavyAction =
     action === 'save_all_members' ||
@@ -1618,7 +1647,7 @@ export async function writeViaServerRelay(action: string, payload: any): Promise
     action === 'save_cemetery_map' ||
     action === 'approve_proposal';
   const isMediumAction = action === 'submit_proposal' || action === 'reject_proposal';
-  const relayTimeoutMs = isHeavyAction ? 25000 : isMediumAction ? 14000 : 8000;
+  const relayTimeoutMs = isHeavyAction ? 28000 : isMediumAction ? 14000 : 8000;
   const postOpts: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' },
@@ -1629,9 +1658,21 @@ export async function writeViaServerRelay(action: string, payload: any): Promise
   let receivedServerErrorResponse = false;
 
   const inspectRelayResponse = (res: { status: number; json: any } | null, tierUnsupportedSetter?: () => void): 'ok' | 'unsupported' | 'failed' => {
-    if (!res) return 'failed';
+    if (!res) {
+      lastRelayError = new Error('پاسخی از سرور هاست دریافت نشد (احتمالاً تایم‌اوت یا قطع موقت شبکه).');
+      return 'failed';
+    }
     if (res.status === 404 || res.status === 405 || !res.json) {
       if (tierUnsupportedSetter) tierUnsupportedSetter();
+      if (!res.json && res.status && res.status !== 404 && res.status !== 405) {
+        if (res.status === 413) {
+          lastRelayError = new Error('حجم درخواست بیشتر از محدودیت آپلود هاست است (HTTP 413).');
+        } else if (res.status >= 500) {
+          lastRelayError = new Error(`خطای سرور یا دیتابیس هاست (HTTP ${res.status}).`);
+        } else {
+          lastRelayError = new Error(`پاسخ نامعتبر از سرور هاست (HTTP ${res.status}).`);
+        }
+      }
       return 'unsupported';
     }
     if (res.status === 429 || res.json?.quotaExceeded) {
@@ -2830,7 +2871,11 @@ export async function processSyncQueue(): Promise<void> {
 
       const startTime = Date.now();
       const opWatchdogMs =
-        op.type === 'save_all_members' || op.type === 'approve_proposal' ? 35_000 : 18_000;
+        op.type === 'save_all_members'
+          ? 95_000
+          : op.type === 'approve_proposal'
+            ? 35_000
+            : 18_000;
 
       try {
         await Promise.race([
