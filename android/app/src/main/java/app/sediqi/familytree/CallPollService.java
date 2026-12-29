@@ -124,8 +124,8 @@ public class CallPollService extends Service {
                             result.ringingCall.kind
                     );
                 } else if (!CallRinger.isRingingFor(incomingId)) {
-                    // Re-start looping ringtone if the system interrupted it while call is still ringing
-                    CallRinger.start(this, incomingId);
+                    // Keep vibration alive; only start backup MediaPlayer audio if the notification channel cannot ring
+                    CallRinger.start(this, incomingId, !IncomingCallNotificationHelper.isChannelRingingActive(this));
                 }
             } else if (!currentlyNotified.isEmpty() && result.ok) {
                 if (result.activeRingingIds.contains(currentlyNotified)) {
@@ -150,7 +150,9 @@ public class CallPollService extends Service {
                     stopSelf();
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            android.util.Log.e("CallPollService", "Error in background poll tick", e);
+        }
     }
 
     @Override

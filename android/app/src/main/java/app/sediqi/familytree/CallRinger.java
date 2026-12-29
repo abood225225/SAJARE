@@ -31,22 +31,39 @@ public final class CallRinger {
     private static Vibrator vibrator;
     private static String activeCallId = "";
     private static boolean isRinging = false;
+    private static boolean audioActive = false;
 
     private CallRinger() {}
 
     public static synchronized void start(Context ctx, String callId) {
+        start(ctx, callId, true);
+    }
+
+    public static synchronized void start(Context ctx, String callId, boolean playAudio) {
         if (ctx == null) return;
         Context appCtx = ctx.getApplicationContext();
         String safeId = callId == null ? "" : callId.trim();
 
-        // Idempotent: avoid cutting off or doubling audio for the same ringing call
+        // Idempotent: avoid cutting off or doubling audio/vibration for the same ringing call
         if (isRinging && !safeId.isEmpty() && safeId.equals(activeCallId)) {
+            if (playAudio && !audioActive) {
+                int ringerMode = AudioManager.RINGER_MODE_NORMAL;
+                try {
+                    AudioManager am = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) ringerMode = am.getRingerMode();
+                } catch (Exception ignored) {}
+                if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                    startAudioLocked(appCtx);
+                    audioActive = true;
+                }
+            }
             return;
         }
 
         stopLocked();
         activeCallId = safeId;
         isRinging = true;
+        audioActive = false;
 
         int ringerMode = AudioManager.RINGER_MODE_NORMAL;
         try {
@@ -56,8 +73,9 @@ public final class CallRinger {
             }
         } catch (Exception ignored) {}
 
-        if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+        if (playAudio && ringerMode == AudioManager.RINGER_MODE_NORMAL) {
             startAudioLocked(appCtx);
+            audioActive = true;
         }
 
         if (ringerMode != AudioManager.RINGER_MODE_SILENT) {
@@ -170,6 +188,7 @@ public final class CallRinger {
     private static void stopLocked() {
         MAIN_HANDLER.removeCallbacks(AUTO_STOP_RUNNABLE);
         isRinging = false;
+        audioActive = false;
         activeCallId = "";
 
         if (mediaPlayer != null) {

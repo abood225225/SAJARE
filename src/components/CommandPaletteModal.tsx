@@ -27,7 +27,6 @@ import {
   Music,
   Clock,
   Globe,
-  Mic,
 } from 'lucide-react';
 import {
   CharityFundMember,
@@ -351,7 +350,7 @@ export default function CommandPaletteModal({
   onOpenCemeteryMember,
   onExecuteAction,
 }: CommandPaletteModalProps) {
-  const { language, dir, isRtl, tr } = useLanguage();
+  const { language, setLanguage, dir, isRtl, tr } = useLanguage();
   const isGenderUnlocked = useGenderPrivacyUnlocked();
   const fmtDigits = useCallback(
     (v: string | number) => formatLocalizedDigits(v, language),
@@ -364,6 +363,7 @@ export default function CommandPaletteModal({
   const [grandfatherName, setGrandfatherName] = useState('');
   const [notesQuery, setNotesQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
+  const [showLangBar, setShowLangBar] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<CommandGroup | 'all'>('all');
   const [activeIndex, setActiveIndex] = useState(0);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
@@ -427,6 +427,7 @@ export default function CommandPaletteModal({
     setGrandfatherName('');
     setNotesQuery('');
     setShowFilters(false);
+    setShowLangBar(false);
     setSelectedGroup('all');
     setActiveIndex(0);
     setRecentSearches(loadRecentSearches());
@@ -1387,15 +1388,6 @@ export default function CommandPaletteModal({
     item.onRun();
   };
 
-  const triggerVoiceFromTip = () => {
-    const micBtn = document.getElementById('voice-search-mic-btn');
-    if (micBtn) {
-      micBtn.click();
-    } else {
-      inputRef.current?.focus();
-    }
-  };
-
   return (
     <div
       className="fixed inset-0 z-[10050] bg-[#171412]/55 dark:bg-black/70 backdrop-blur-[8px] flex items-start justify-center pt-[4vh] sm:pt-[8vh] px-3 sm:px-6 animate-in fade-in duration-150"
@@ -1485,6 +1477,25 @@ export default function CommandPaletteModal({
                 id="command-palette-input"
               />
 
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLangBar((prev) => !prev);
+                  setShowFilters(false);
+                }}
+                className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40 ${
+                  showLangBar
+                    ? 'bg-[#B6874C] text-white shadow-xs'
+                    : 'text-[#6B5D4D] dark:text-slate-400 hover:bg-[#F3ECE0] dark:hover:bg-slate-800 hover:text-[#1B4332] dark:hover:text-slate-100'
+                }`}
+                title={tr('زبان (فارسی / عربی / انگلیسی)', 'اللغة (الفارسية / العربية / الإنجليزية)', 'Language (FA / AR / EN)')}
+                aria-label={tr('تغییر زبان', 'تغيير اللغة', 'Change language')}
+                aria-expanded={showLangBar}
+                id="command-palette-lang-btn"
+              >
+                <Globe className="w-4 h-4 shrink-0" />
+              </button>
+
               <VoiceSearchButton
                 size="sm"
                 onSearchResult={(spokenText) => setQuery(spokenText)}
@@ -1493,7 +1504,10 @@ export default function CommandPaletteModal({
 
               <button
                 type="button"
-                onClick={() => setShowFilters((prev) => !prev)}
+                onClick={() => {
+                  setShowFilters((prev) => !prev);
+                  setShowLangBar(false);
+                }}
                 className={`min-w-[40px] min-h-[40px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-bold transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40 ${
                   showFilters || activeFilterCount > 0
                     ? 'bg-[#1B4332] text-white shadow-xs'
@@ -1522,6 +1536,39 @@ export default function CommandPaletteModal({
               )}
             </div>
           </div>
+
+          {/* Compact inline language selector toggled from the Globe icon */}
+          {showLangBar && (
+            <div className="relative px-4 sm:px-5 py-2.5 border-t border-[#E8E0D4] dark:border-slate-800/80 bg-[#F5EFE4]/70 dark:bg-[#0F141C]/60 flex items-center gap-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
+              {(
+                [
+                  { code: 'fa', label: 'فارسی' },
+                  { code: 'ar', label: 'العربية' },
+                  { code: 'en', label: 'English' },
+                ] as const
+              ).map((opt) => {
+                const active = language === opt.code;
+                return (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => {
+                      setLanguage(opt.code);
+                      setShowLangBar(false);
+                      inputRef.current?.focus();
+                    }}
+                    className={`flex-1 min-h-[38px] px-3 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#1B4332] text-white shadow-xs'
+                        : 'bg-white dark:bg-[#141A24] text-[#4F4336] dark:text-slate-200 border border-[#DDD2C4] dark:border-slate-700/80 hover:border-[#1B4332]/40'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Collapsible Advanced Filters with clear labels */}
           {showFilters && (
@@ -1649,130 +1696,52 @@ export default function CommandPaletteModal({
           )}
         </div>
 
-        {/* Body: warm welcoming idle view (keeps background sections hidden until search!) */}
+        {/* Body: minimal & uncluttered when idle (shows only recent searches if any) */}
         {!deferredSearchActive ? (
-          <div className="px-4 sm:px-5 pb-5 pt-2 space-y-4 overflow-y-auto">
-            {recentSearches.length > 0 && (
-              <div className="space-y-2 pt-2 border-t border-[#ECE4D8] dark:border-slate-800/80">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] font-bold text-[#7A6B57] dark:text-slate-400">
-                    {tr('جستجوهای اخیر', 'عمليات البحث الأخيرة', 'Recent searches')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={clearRecentSearches}
-                    className="text-[11px] font-semibold text-[#9A6B2F] dark:text-amber-300/90 hover:underline cursor-pointer"
-                  >
-                    {tr('پاک کردن تاریخچه', 'مسح السجل', 'Clear')}
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {recentSearches.map((term) => (
-                    <div
-                      key={term}
-                      className="inline-flex items-center rounded-xl bg-[#F4EDE1] dark:bg-slate-800/75 hover:bg-[#ECE1CE] dark:hover:bg-slate-700/80 transition-colors overflow-hidden"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuery(term);
-                          inputRef.current?.focus();
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2E251E] dark:text-slate-200 cursor-pointer"
-                      >
-                        <Clock className="w-3.5 h-3.5 text-[#9A6B2F] dark:text-amber-400 shrink-0" />
-                        <span className="max-w-[160px] truncate">{term}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeRecentSearch(term)}
-                        className="px-2 py-2 text-[#8C7D6B] hover:text-[#8F2D2D] dark:hover:text-rose-300 transition-colors cursor-pointer"
-                        aria-label={tr('حذف', 'حذف', 'Remove')}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
+          recentSearches.length > 0 ? (
+            <div className="px-4 sm:px-5 py-3.5 border-t border-[#ECE4D8] dark:border-slate-800/80 space-y-2 overflow-y-auto">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-bold text-[#7A6B57] dark:text-slate-400">
+                  {tr('جستجوهای اخیر', 'عمليات البحث الأخيرة', 'Recent searches')}
+                </span>
+                <button
+                  type="button"
+                  onClick={clearRecentSearches}
+                  className="text-[11px] font-semibold text-[#9A6B2F] dark:text-amber-300/90 hover:underline cursor-pointer"
+                >
+                  {tr('پاک کردن', 'مسح', 'Clear')}
+                </button>
               </div>
-            )}
-
-            {/* Interactive search capability cards — welcoming & warm without leaking hidden sections */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#ECE4D8] dark:border-slate-800/80">
-              <button
-                type="button"
-                onClick={() => inputRef.current?.focus()}
-                className={`group flex items-start gap-3 p-3.5 rounded-2xl bg-[#F4EFE6]/85 dark:bg-slate-800/50 hover:bg-[#EDE5D7] dark:hover:bg-slate-800 transition-colors cursor-pointer ${
-                  isRtl ? 'text-right' : 'text-left'
-                }`}
-              >
-                <span className="w-9 h-9 rounded-xl bg-[#1B4332]/12 dark:bg-emerald-500/15 text-[#1B4332] dark:text-emerald-300 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
-                  <Globe className="w-[18px] h-[18px]" />
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[13px] font-bold text-[#241E19] dark:text-slate-100">
-                    {tr('جستجوی چندزبانه', 'بحث متعدد اللغات', 'Multilingual')}
+              <div className="flex flex-wrap gap-2">
+                {recentSearches.map((term) => (
+                  <div
+                    key={term}
+                    className="inline-flex items-center rounded-xl bg-[#F4EDE1] dark:bg-slate-800/75 hover:bg-[#ECE1CE] dark:hover:bg-slate-700/80 transition-colors overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery(term);
+                        inputRef.current?.focus();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2E251E] dark:text-slate-200 cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5 text-[#9A6B2F] dark:text-amber-400 shrink-0" />
+                      <span className="max-w-[160px] truncate">{term}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeRecentSearch(term)}
+                      className="px-2 py-2 text-[#8C7D6B] hover:text-[#8F2D2D] dark:hover:text-rose-300 transition-colors cursor-pointer"
+                      aria-label={tr('حذف', 'حذف', 'Remove')}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
                   </div>
-                  <div className="text-[11.5px] leading-relaxed text-[#7A6B57] dark:text-slate-400">
-                    {tr('فارسی، انگلیسی یا عربی', 'الفارسية أو الإنجليزية أو العربية', 'Persian, Arabic, or English')}
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={triggerVoiceFromTip}
-                className={`group flex items-start gap-3 p-3.5 rounded-2xl bg-[#F4EFE6]/85 dark:bg-slate-800/50 hover:bg-[#EDE5D7] dark:hover:bg-slate-800 transition-colors cursor-pointer ${
-                  isRtl ? 'text-right' : 'text-left'
-                }`}
-              >
-                <span className="w-9 h-9 rounded-xl bg-[#B6874C]/18 dark:bg-amber-500/15 text-[#8A5A1E] dark:text-amber-300 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
-                  <Mic className="w-[18px] h-[18px]" />
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[13px] font-bold text-[#241E19] dark:text-slate-100">
-                    {tr('جستجوی صوتی', 'البحث الصوتي', 'Voice search')}
-                  </div>
-                  <div className="text-[11.5px] leading-relaxed text-[#7A6B57] dark:text-slate-400">
-                    {tr('نام موردنظر را با صدا بگویید', 'انطق الاسم للبحث فوراً', 'Speak a name to search')}
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowFilters(true)}
-                className={`group flex items-start gap-3 p-3.5 rounded-2xl bg-[#F4EFE6]/85 dark:bg-slate-800/50 hover:bg-[#EDE5D7] dark:hover:bg-slate-800 transition-colors cursor-pointer ${
-                  isRtl ? 'text-right' : 'text-left'
-                }`}
-              >
-                <span className="w-9 h-9 rounded-xl bg-[#264653]/12 dark:bg-teal-500/15 text-[#264653] dark:text-teal-300 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
-                  <SlidersHorizontal className="w-[18px] h-[18px]" />
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[13px] font-bold text-[#241E19] dark:text-slate-100">
-                    {tr('نسب و یادداشت', 'النسب والملاحظات', 'Lineage & notes')}
-                  </div>
-                  <div className="text-[11.5px] leading-relaxed text-[#7A6B57] dark:text-slate-400">
-                    {tr('فیلتر پدر، جد و موضوعات', 'تصفية الأب والجد والموضوع', 'Filter father, notes & more')}
-                  </div>
-                </div>
-              </button>
+                ))}
+              </div>
             </div>
-
-            <div className="flex items-center justify-between gap-3 pt-1 text-[11.5px] text-[#8C7D6B] dark:text-slate-400">
-              <span>
-                {tr(
-                  'همه بخش‌ها، اسناد و اعضا در پس‌زمینه آماده جستجو هستند.',
-                  'جميع الأقسام والوثائق والأعضاء جاهزون للبحث في الخلفية.',
-                  'All sections, documents, and members are indexed in the background.'
-                )}
-              </span>
-              <span className="hidden sm:inline shrink-0 font-mono text-[11px] px-2 py-0.5 rounded-md bg-[#EFE7D9] dark:bg-slate-800 text-[#6B5D4D] dark:text-slate-300">
-                Ctrl+K
-              </span>
-            </div>
-          </div>
+          ) : null
         ) : (
           <div
             ref={listRef}

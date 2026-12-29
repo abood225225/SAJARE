@@ -118,7 +118,7 @@ public class IncomingCallActivity extends AppCompatActivity {
     }
 
     private void startRinging() {
-        CallRinger.start(this, callId);
+        CallRinger.start(this, callId, !IncomingCallNotificationHelper.isChannelRingingActive(this));
     }
 
     private void stopRinging() {

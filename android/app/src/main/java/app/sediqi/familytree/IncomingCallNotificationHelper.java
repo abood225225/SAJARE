@@ -7,10 +7,12 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
+import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.Person;
@@ -18,12 +20,15 @@ import androidx.core.app.Person;
 /**
  * Manages Android notification channels and full-screen incoming call intents.
  * On Android 7-16, CATEGORY_CALL + setFullScreenIntent wakes the locked screen
- * and opens IncomingCallActivity directly like a native phone call.
+ * and shows a persistent alerting heads-up banner with Answer / Decline actions.
  */
 public final class IncomingCallNotificationHelper {
-    public static final String CHANNEL_INCOMING_CALL = "incoming_calls_channel_v3";
+    private static final String TAG = "IncomingCallNotif";
+    public static final String CHANNEL_INCOMING_CALL = "incoming_calls_channel_v4";
     public static final String CHANNEL_CHAT_MESSAGE = "chat_messages_channel_v1";
     public static final String CHANNEL_MONITOR = "call_monitor_channel_v1";
+
+    private static final long[] CALL_VIBRATE_PATTERN = new long[]{0, 900, 450, 900, 450};
 
     public static final int NOTIF_ID_INCOMING_CALL = 41001;
     public static final int NOTIF_ID_MONITOR = 41002;
@@ -41,10 +46,47 @@ public final class IncomingCallNotificationHelper {
 
     private IncomingCallNotificationHelper() {}
 
+    public static Uri getRingtoneUri() {
+        Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        if (uri == null) {
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        }
+        if (uri == null) {
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        }
+        return uri;
+    }
+
+    public static boolean isChannelRingingActive(Context ctx) {
+        if (ctx == null) return false;
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+        if (!nm.areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = nm.getNotificationChannel(CHANNEL_INCOMING_CALL);
+            if (ch == null) return false;
+            return ch.getImportance() >= NotificationManager.IMPORTANCE_HIGH && ch.getSound() != null;
+        }
+        return true;
+    }
+
     public static void ensureChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+
+        // Clean up superseded silent/legacy channels so users see one clean channel in settings
+        try {
+            if (nm.getNotificationChannel("incoming_calls_channel_v3") != null) {
+                nm.deleteNotificationChannel("incoming_calls_channel_v3");
+            }
+            if (nm.getNotificationChannel("incoming_calls_channel_v2") != null) {
+                nm.deleteNotificationChannel("incoming_calls_channel_v2");
+            }
+            if (nm.getNotificationChannel("incoming_calls_channel_v1") != null) {
+                nm.deleteNotificationChannel("incoming_calls_channel_v1");
+            }
+        } catch (Exception ignored) {}
 
         if (nm.getNotificationChannel(CHANNEL_INCOMING_CALL) == null) {
             NotificationChannel callChannel = new NotificationChannel(
@@ -52,14 +94,24 @@ public final class IncomingCallNotificationHelper {
                     "تماس‌های صوتی و تصویری ورودی",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            callChannel.setDescription("نمایش تمام‌صفحه تماس ورودی شجره‌نامه حتی در حالت قفل گوشی");
+            callChannel.setDescription("نمایش اعلان فوری و تمام‌صفحه تماس ورودی شجره‌نامه حتی در حالت قفل گوشی");
             callChannel.enableLights(true);
-            callChannel.enableVibration(false);
+            callChannel.enableVibration(true);
+            callChannel.setVibrationPattern(CALL_VIBRATE_PATTERN);
             callChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             callChannel.setBypassDnd(true);
-            // Continuous ringtone & vibration are controlled directly by CallRinger
-            // so ROMs never replace the looping phone ring with a single message beep.
-            callChannel.setSound(null, null);
+            callChannel.setShowBadge(true);
+
+            // Real phone ringtone + vibration are required on Android/MIUI/Samsung
+            // so the OS always displays a floating heads-up banner for incoming calls.
+            Uri ringUri = getRingtoneUri();
+            if (ringUri != null) {
+                AudioAttributes ringAttrs = new AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .build();
+                callChannel.setSound(ringUri, ringAttrs);
+            }
             nm.createNotificationChannel(callChannel);
         }
 
@@ -121,6 +173,66 @@ public final class IncomingCallNotificationHelper {
                 .build();
     }
 
+    private static Notification buildIncomingCallNotification(
+            Context ctx,
+            PendingIntent fsPi,
+            PendingIntent answerPi,
+            PendingIntent declinePi,
+            String title,
+            String safeCallerName,
+            boolean isVideo,
+            Uri ringUri,
+            boolean useCallStyle,
+            boolean includeFullScreenIntent
+    ) {
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_INCOMING_CALL)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(safeCallerName)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(false)
+                .setShowWhen(true)
+                .setWhen(System.currentTimeMillis())
+                .setTimeoutAfter(65000)
+                .setVibrate(CALL_VIBRATE_PATTERN)
+                .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
+                .setContentIntent(fsPi);
+
+        if (ringUri != null) {
+            builder.setSound(ringUri, AudioManager.STREAM_RING);
+        }
+
+        if (includeFullScreenIntent) {
+            builder.setFullScreenIntent(fsPi, true);
+        }
+
+        if (useCallStyle) {
+            Person callerPerson = new Person.Builder()
+                    .setName(safeCallerName)
+                    .setImportant(true)
+                    .build();
+            builder.setStyle(
+                    NotificationCompat.CallStyle
+                            .forIncomingCall(callerPerson, declinePi, answerPi)
+                            .setIsVideo(isVideo)
+            );
+        } else {
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "رد تماس", declinePi)
+                    .addAction(android.R.drawable.ic_menu_call, "پاسخ", answerPi);
+        }
+
+        Notification notification = builder.build();
+        notification.flags |= Notification.FLAG_INSISTENT
+                | Notification.FLAG_ONGOING_EVENT
+                | Notification.FLAG_NO_CLEAR;
+        return notification;
+    }
+
     public static void showIncomingCall(Context ctx, String callId, String callerName, String kind) {
         ensureChannels(ctx);
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -172,40 +284,55 @@ public final class IncomingCallNotificationHelper {
                 : callerName.trim();
         boolean isVideo = "video".equals(kind);
         String title = isVideo ? "تماس تصویری ورودی" : "تماس صوتی ورودی";
+        Uri ringUri = getRingtoneUri();
 
-        Person callerPerson = new Person.Builder()
-                .setName(safeCallerName)
-                .setImportant(true)
-                .build();
+        boolean posted = false;
+        // Tier 1: Modern Android CallStyle + fullScreenIntent
+        try {
+            Notification n = buildIncomingCallNotification(
+                    ctx, fsPi, answerPi, declinePi, title, safeCallerName, isVideo, ringUri, true, true
+            );
+            nm.notify(NOTIF_ID_INCOMING_CALL, n);
+            posted = true;
+        } catch (Throwable t1) {
+            Log.w(TAG, "CallStyle notification rejected, falling back to classic call notification", t1);
+        }
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_INCOMING_CALL)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(title)
-                .setContentText(safeCallerName)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setOnlyAlertOnce(true)
-                .setShowWhen(true)
-                .setWhen(System.currentTimeMillis())
-                .setTimeoutAfter(65000)
-                .setSound(null)
-                .setContentIntent(fsPi)
-                .setFullScreenIntent(fsPi, true)
-                .setStyle(
-                        NotificationCompat.CallStyle
-                                .forIncomingCall(callerPerson, declinePi, answerPi)
-                                .setIsVideo(isVideo)
+        // Tier 2: Classic CATEGORY_CALL with explicit Answer / Decline buttons + fullScreenIntent
+        if (!posted) {
+            try {
+                Notification n = buildIncomingCallNotification(
+                        ctx, fsPi, answerPi, declinePi, title, safeCallerName, isVideo, ringUri, false, true
                 );
+                nm.notify(NOTIF_ID_INCOMING_CALL, n);
+                posted = true;
+            } catch (Throwable t2) {
+                Log.w(TAG, "Classic fullScreenIntent call notification rejected, retrying without FSI", t2);
+            }
+        }
 
-        Notification notification = builder.build();
+        // Tier 3: Classic heads-up call notification without fullScreenIntent (strict Android 14-16 fallback)
+        if (!posted) {
+            try {
+                Notification n = buildIncomingCallNotification(
+                        ctx, fsPi, answerPi, declinePi, title, safeCallerName, isVideo, ringUri, false, false
+                );
+                nm.notify(NOTIF_ID_INCOMING_CALL, n);
+                posted = true;
+            } catch (Throwable t3) {
+                Log.e(TAG, "Failed to post any incoming call notification", t3);
+            }
+        }
 
-        CallPrefs.setActiveNotifCallId(ctx, callId);
-        nm.notify(NOTIF_ID_INCOMING_CALL, notification);
-        CallRinger.start(ctx, callId);
+        // Only mark the call as notified after NotificationManager actually accepted it
+        if (posted) {
+            CallPrefs.setActiveNotifCallId(ctx, callId);
+        }
+
+        // Keep continuous vibration alive; only start duplicate MediaPlayer audio if the notification
+        // channel itself cannot ring (e.g. user muted channel sound or notify failed).
+        boolean needAudioFallback = !posted || !isChannelRingingActive(ctx);
+        CallRinger.start(ctx, callId, needAudioFallback);
 
         // Wake the screen if it is currently off and force-launch on MIUI/Android 13 when allowed
         try {
