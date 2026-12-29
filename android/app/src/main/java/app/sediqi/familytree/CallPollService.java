@@ -29,14 +29,15 @@ public class CallPollService extends Service {
     private ScheduledExecutorService executor;
     private int pollTickCounter = 0;
     private int missingCallPolls = 0;
+    private int consecutiveAuthFails = 0;
 
     public static void ensureStarted(Context ctx) {
         if (!CallPrefs.isEnabled(ctx)) return;
         try {
             Intent intent = new Intent(ctx, CallPollService.class);
             ContextCompat.startForegroundService(ctx, intent);
-        } catch (Exception ignored) {
-            // Device battery manager blocked start; will retry when app opens
+        } catch (Exception e) {
+            android.util.Log.w("CallPollService", "Could not start foreground service", e);
         }
     }
 
@@ -79,7 +80,9 @@ public class CallPollService extends Service {
                         IncomingCallNotificationHelper.buildMonitorNotification(this)
                 );
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            android.util.Log.w("CallPollService", "startForeground failed", e);
+        }
     }
 
     private synchronized void startPolling() {
@@ -105,18 +108,26 @@ public class CallPollService extends Service {
 
             CallNetworkHelper.PollResult result = CallNetworkHelper.pollIncomingCall(this);
             if (result.authFailed) {
-                // Token expired/invalid — stop polling until user signs in again
-                CallPrefs.clearSession(this);
-                IncomingCallNotificationHelper.cancelIncomingCall(this, null);
-                stopSelf();
+                consecutiveAuthFails++;
+                if (consecutiveAuthFails >= 3) {
+                    // Token genuinely expired after 3 consecutive 401s — stop polling until user signs in again
+                    consecutiveAuthFails = 0;
+                    CallPrefs.clearSession(this);
+                    IncomingCallNotificationHelper.cancelIncomingCall(this, null);
+                    stopSelf();
+                }
                 return;
+            }
+            if (result.ok) {
+                consecutiveAuthFails = 0;
             }
 
             String currentlyNotified = CallPrefs.getActiveNotifCallId(this);
             if (result.ringingCall != null) {
                 missingCallPolls = 0;
                 String incomingId = result.ringingCall.callId;
-                if (!incomingId.equals(currentlyNotified)) {
+                boolean notifMissing = !IncomingCallNotificationHelper.isIncomingNotificationShowing(this);
+                if (!incomingId.equals(currentlyNotified) || notifMissing) {
                     IncomingCallNotificationHelper.showIncomingCall(
                             this,
                             incomingId,
@@ -145,9 +156,13 @@ public class CallPollService extends Service {
             if (result.ringingCall == null && CallPrefs.getActiveNotifCallId(this).isEmpty() && pollTickCounter % 2 == 1) {
                 boolean msgAuthFailed = CallNetworkHelper.pollChatMessages(this);
                 if (msgAuthFailed) {
-                    CallPrefs.clearSession(this);
-                    IncomingCallNotificationHelper.cancelIncomingCall(this, null);
-                    stopSelf();
+                    consecutiveAuthFails++;
+                    if (consecutiveAuthFails >= 3) {
+                        consecutiveAuthFails = 0;
+                        CallPrefs.clearSession(this);
+                        IncomingCallNotificationHelper.cancelIncomingCall(this, null);
+                        stopSelf();
+                    }
                 }
             }
         } catch (Exception e) {
@@ -167,9 +182,16 @@ public class CallPollService extends Service {
                         : PendingIntent.getService(getApplicationContext(), 4199, restart, flags);
                 AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
                 if (am != null) {
-                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2000L, pi);
+                    long triggerAt = SystemClock.elapsedRealtime() + 2000L;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                    } else {
+                        am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                    }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                android.util.Log.w("CallPollService", "onTaskRemoved restart alarm failed", e);
+            }
         }
         super.onTaskRemoved(rootIntent);
     }

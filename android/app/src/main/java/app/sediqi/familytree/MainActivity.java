@@ -28,11 +28,17 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         CallPrefs.setInForeground(this, true);
+        if (CallPrefs.isEnabled(this)) {
+            CallPollService.ensureStarted(this);
+        }
     }
 
     @Override
     public void onPause() {
         CallPrefs.setInForeground(this, false);
+        if (CallPrefs.isEnabled(this)) {
+            CallPollService.ensureStarted(this);
+        }
         super.onPause();
     }
 

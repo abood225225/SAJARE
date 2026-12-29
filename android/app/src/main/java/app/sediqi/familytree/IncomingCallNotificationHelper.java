@@ -70,6 +70,23 @@ public final class IncomingCallNotificationHelper {
         return true;
     }
 
+    public static boolean isIncomingNotificationShowing(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+        try {
+            for (android.service.notification.StatusBarNotification sbn : nm.getActiveNotifications()) {
+                if (sbn.getId() == NOTIF_ID_INCOMING_CALL) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
     public static void ensureChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);

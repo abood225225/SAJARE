@@ -70,12 +70,15 @@ public final class CallNetworkHelper {
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(6000);
             conn.setUseCaches(false);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) ShajarehSediqi/8.14");
+            conn.setRequestProperty("Accept-Language", "fa-IR,fa;q=0.9,en;q=0.8");
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("X-Auth-Token", token);
             conn.setRequestProperty("Accept", "application/json");
 
             int code = conn.getResponseCode();
-            if (code == 401 || code == 403) {
+            if (code == 401) {
                 return new PollResult(null, ringingIds, true, false);
             }
             if (code < 200 || code >= 300) {
@@ -140,6 +143,9 @@ public final class CallNetworkHelper {
                 conn.setDoOutput(true);
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(6000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) ShajarehSediqi/8.14");
+                conn.setRequestProperty("Accept-Language", "fa-IR,fa;q=0.9,en;q=0.8");
                 conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                 conn.setRequestProperty("Authorization", "Bearer " + token);
                 conn.setRequestProperty("X-Auth-Token", token);
@@ -185,12 +191,15 @@ public final class CallNetworkHelper {
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(6000);
             conn.setUseCaches(false);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) ShajarehSediqi/8.14");
+            conn.setRequestProperty("Accept-Language", "fa-IR,fa;q=0.9,en;q=0.8");
             conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setRequestProperty("X-Auth-Token", token);
             conn.setRequestProperty("Accept", "application/json");
 
             int code = conn.getResponseCode();
-            if (code == 401 || code == 403) {
+            if (code == 401) {
                 return true; // authFailed
             }
             if (code < 200 || code >= 300) {
