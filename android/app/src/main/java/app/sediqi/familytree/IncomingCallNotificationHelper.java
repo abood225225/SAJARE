@@ -396,7 +396,7 @@ public final class IncomingCallNotificationHelper {
         if (roomId != null && !roomId.isEmpty()) {
             openIntent.putExtra(EXTRA_CHAT_ROOM_ID, roomId);
         }
-        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_CLEAR_TOP | Intent.FLAG_SINGLE_TOP);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
 
         int reqCode = roomId != null && !roomId.isEmpty() ? (4200 + Math.abs(roomId.hashCode() % 500)) : 4190;
         PendingIntent contentPi = PendingIntent.getActivity(
