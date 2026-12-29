@@ -39,11 +39,13 @@ public final class CallNetworkHelper {
         public final IncomingCallInfo ringingCall;
         public final Set<String> activeRingingIds;
         public final boolean authFailed;
+        public final boolean ok;
 
-        public PollResult(IncomingCallInfo ringingCall, Set<String> activeRingingIds, boolean authFailed) {
+        public PollResult(IncomingCallInfo ringingCall, Set<String> activeRingingIds, boolean authFailed, boolean ok) {
             this.ringingCall = ringingCall;
             this.activeRingingIds = activeRingingIds;
             this.authFailed = authFailed;
+            this.ok = ok;
         }
     }
 
@@ -56,7 +58,7 @@ public final class CallNetworkHelper {
         Set<String> ringingIds = new HashSet<>();
 
         if (baseUrl.isEmpty() || token.isEmpty() || profileId.isEmpty()) {
-            return new PollResult(null, ringingIds, false);
+            return new PollResult(null, ringingIds, false, false);
         }
 
         HttpURLConnection conn = null;
@@ -74,21 +76,21 @@ public final class CallNetworkHelper {
 
             int code = conn.getResponseCode();
             if (code == 401 || code == 403) {
-                return new PollResult(null, ringingIds, true);
+                return new PollResult(null, ringingIds, true, false);
             }
             if (code < 200 || code >= 300) {
-                return new PollResult(null, ringingIds, false);
+                return new PollResult(null, ringingIds, false, false);
             }
 
             String body = readStream(conn.getInputStream());
             JSONObject root = new JSONObject(body);
             if (!root.optBoolean("ok", false)) {
-                return new PollResult(null, ringingIds, false);
+                return new PollResult(null, ringingIds, false, false);
             }
 
             JSONArray calls = root.optJSONArray("calls");
             if (calls == null) {
-                return new PollResult(null, ringingIds, false);
+                return new PollResult(null, ringingIds, false, false);
             }
 
             IncomingCallInfo firstRinging = null;
@@ -109,9 +111,9 @@ public final class CallNetworkHelper {
                     }
                 }
             }
-            return new PollResult(firstRinging, ringingIds, false);
+            return new PollResult(firstRinging, ringingIds, false, true);
         } catch (Exception ignored) {
-            return new PollResult(null, ringingIds, false);
+            return new PollResult(null, ringingIds, false, false);
         } finally {
             if (conn != null) {
                 try {

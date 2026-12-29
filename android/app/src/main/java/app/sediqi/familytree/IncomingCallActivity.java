@@ -8,18 +8,10 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.media.AudioAttributes;
-import android.media.AudioManager;
-import android.media.MediaPlayer;
-import android.media.Ringtone;
-import android.media.RingtoneManager;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -35,9 +27,6 @@ import androidx.appcompat.app.AppCompatActivity;
 public class IncomingCallActivity extends AppCompatActivity {
 
     private String callId = "";
-    private Ringtone ringtone;
-    private MediaPlayer mediaPlayer;
-    private Vibrator vibrator;
     private ObjectAnimator outerPulse;
     private ObjectAnimator innerPulse;
     private final Handler timeoutHandler = new Handler(Looper.getMainLooper());
@@ -129,88 +118,11 @@ public class IncomingCallActivity extends AppCompatActivity {
     }
 
     private void startRinging() {
-        stopRinging();
-        Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-        if (uri == null) {
-            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-        }
-        boolean started = false;
-        try {
-            if (uri != null) {
-                ringtone = RingtoneManager.getRingtone(getApplicationContext(), uri);
-                if (ringtone != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        ringtone.setLooping(true);
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        ringtone.setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build());
-                    }
-                    ringtone.play();
-                    started = ringtone.isPlaying();
-                }
-            }
-        } catch (Exception ignored) {}
-
-        // Fallback via MediaPlayer on STREAM_RING for devices (e.g. MIUI/HyperOS) where Ringtone may be muted
-        if (!started && uri != null) {
-            try {
-                mediaPlayer = new MediaPlayer();
-                mediaPlayer.setDataSource(getApplicationContext(), uri);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    mediaPlayer.setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build());
-                } else {
-                    mediaPlayer.setAudioStreamType(AudioManager.STREAM_RING);
-                }
-                mediaPlayer.setLooping(true);
-                mediaPlayer.prepare();
-                mediaPlayer.start();
-            } catch (Exception ignored) {
-                mediaPlayer = null;
-            }
-        }
-
-        try {
-            vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null && vibrator.hasVibrator()) {
-                long[] pattern = new long[]{0, 800, 450, 800, 450};
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
-                } else {
-                    vibrator.vibrate(pattern, 0);
-                }
-            }
-        } catch (Exception ignored) {}
+        CallRinger.start(this, callId);
     }
 
     private void stopRinging() {
-        try {
-            if (ringtone != null && ringtone.isPlaying()) {
-                ringtone.stop();
-            }
-        } catch (Exception ignored) {}
-        ringtone = null;
-
-        try {
-            if (mediaPlayer != null) {
-                if (mediaPlayer.isPlaying()) {
-                    mediaPlayer.stop();
-                }
-                mediaPlayer.release();
-            }
-        } catch (Exception ignored) {}
-        mediaPlayer = null;
-
-        try {
-            if (vibrator != null) {
-                vibrator.cancel();
-            }
-        } catch (Exception ignored) {}
+        CallRinger.stop(callId);
     }
 
     private void startPulseAnimations() {

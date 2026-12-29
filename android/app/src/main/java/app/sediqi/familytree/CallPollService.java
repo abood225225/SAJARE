@@ -28,6 +28,7 @@ public class CallPollService extends Service {
     private static final int POLL_INTERVAL_SECONDS = 3;
     private ScheduledExecutorService executor;
     private int pollTickCounter = 0;
+    private int missingCallPolls = 0;
 
     public static void ensureStarted(Context ctx) {
         if (!CallPrefs.isEnabled(ctx)) return;
@@ -113,22 +114,35 @@ public class CallPollService extends Service {
 
             String currentlyNotified = CallPrefs.getActiveNotifCallId(this);
             if (result.ringingCall != null) {
-                if (!result.ringingCall.callId.equals(currentlyNotified)) {
+                missingCallPolls = 0;
+                String incomingId = result.ringingCall.callId;
+                if (!incomingId.equals(currentlyNotified)) {
                     IncomingCallNotificationHelper.showIncomingCall(
                             this,
-                            result.ringingCall.callId,
+                            incomingId,
                             result.ringingCall.callerName,
                             result.ringingCall.kind
                     );
+                } else if (!CallRinger.isRingingFor(incomingId)) {
+                    // Re-start looping ringtone if the system interrupted it while call is still ringing
+                    CallRinger.start(this, incomingId);
                 }
-            } else if (!currentlyNotified.isEmpty() && !result.activeRingingIds.contains(currentlyNotified)) {
-                // Caller cancelled or call expired — dismiss lock-screen UI immediately
-                IncomingCallNotificationHelper.cancelIncomingCall(this, currentlyNotified);
+            } else if (!currentlyNotified.isEmpty() && result.ok) {
+                if (result.activeRingingIds.contains(currentlyNotified)) {
+                    missingCallPolls = 0;
+                } else {
+                    // Require 2 consecutive valid polls confirming the call ended so a transient hiccup never kills it
+                    missingCallPolls++;
+                    if (missingCallPolls >= 2) {
+                        missingCallPolls = 0;
+                        IncomingCallNotificationHelper.cancelIncomingCall(this, currentlyNotified);
+                    }
+                }
             }
 
-            // Poll new chat messages every 2nd tick (~6s) for native background alerts
+            // Poll new chat messages every 2nd tick (~6s) only when no call is actively ringing
             pollTickCounter++;
-            if (pollTickCounter % 2 == 1) {
+            if (result.ringingCall == null && CallPrefs.getActiveNotifCallId(this).isEmpty() && pollTickCounter % 2 == 1) {
                 boolean msgAuthFailed = CallNetworkHelper.pollChatMessages(this);
                 if (msgAuthFailed) {
                     CallPrefs.clearSession(this);
@@ -160,6 +174,7 @@ public class CallPollService extends Service {
 
     @Override
     public void onDestroy() {
+        CallRinger.stopAll();
         if (executor != null) {
             executor.shutdownNow();
             executor = null;

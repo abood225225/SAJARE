@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.PowerManager;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.Person;
 
 /**
  * Manages Android notification channels and full-screen incoming call intents.
@@ -20,7 +21,7 @@ import androidx.core.app.NotificationCompat;
  * and opens IncomingCallActivity directly like a native phone call.
  */
 public final class IncomingCallNotificationHelper {
-    public static final String CHANNEL_INCOMING_CALL = "incoming_calls_channel_v2";
+    public static final String CHANNEL_INCOMING_CALL = "incoming_calls_channel_v3";
     public static final String CHANNEL_CHAT_MESSAGE = "chat_messages_channel_v1";
     public static final String CHANNEL_MONITOR = "call_monitor_channel_v1";
 
@@ -53,17 +54,12 @@ public final class IncomingCallNotificationHelper {
             );
             callChannel.setDescription("نمایش تمام‌صفحه تماس ورودی شجره‌نامه حتی در حالت قفل گوشی");
             callChannel.enableLights(true);
-            callChannel.enableVibration(true);
-            callChannel.setVibrationPattern(new long[]{0, 800, 400, 800, 400, 800});
+            callChannel.enableVibration(false);
             callChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             callChannel.setBypassDnd(true);
-
-            Uri ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-            AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .build();
-            callChannel.setSound(ringUri, attrs);
+            // Continuous ringtone & vibration are controlled directly by CallRinger
+            // so ROMs never replace the looping phone ring with a single message beep.
+            callChannel.setSound(null, null);
             nm.createNotificationChannel(callChannel);
         }
 
@@ -171,32 +167,45 @@ public final class IncomingCallNotificationHelper {
                 PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag()
         );
 
-        String title = "video".equals(kind) ? "تماس تصویری ورودی" : "تماس صوتی ورودی";
-        Uri ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        String safeCallerName = (callerName == null || callerName.trim().isEmpty())
+                ? "عضو خانواده"
+                : callerName.trim();
+        boolean isVideo = "video".equals(kind);
+        String title = isVideo ? "تماس تصویری ورودی" : "تماس صوتی ورودی";
+
+        Person callerPerson = new Person.Builder()
+                .setName(safeCallerName)
+                .setImportant(true)
+                .build();
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_INCOMING_CALL)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
-                .setContentText(callerName)
+                .setContentText(safeCallerName)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOngoing(true)
                 .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(true)
+                .setWhen(System.currentTimeMillis())
                 .setTimeoutAfter(65000)
-                .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
-                .setSound(ringUri)
-                .setVibrate(new long[]{0, 800, 400, 800, 400, 800})
+                .setSound(null)
                 .setContentIntent(fsPi)
                 .setFullScreenIntent(fsPi, true)
-                .addAction(android.R.drawable.ic_menu_call, "پاسخ", answerPi)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "رد تماس", declinePi);
+                .setStyle(
+                        NotificationCompat.CallStyle
+                                .forIncomingCall(callerPerson, declinePi, answerPi)
+                                .setIsVideo(isVideo)
+                );
 
         Notification notification = builder.build();
-        notification.flags |= Notification.FLAG_INSISTENT;
 
         CallPrefs.setActiveNotifCallId(ctx, callId);
         nm.notify(NOTIF_ID_INCOMING_CALL, notification);
+        CallRinger.start(ctx, callId);
 
         // Wake the screen if it is currently off and force-launch on MIUI/Android 13 when allowed
         try {
@@ -223,6 +232,11 @@ public final class IncomingCallNotificationHelper {
     }
 
     public static void cancelIncomingCall(Context ctx, String callId) {
+        if (callId == null || callId.isEmpty()) {
+            CallRinger.stopAll();
+        } else {
+            CallRinger.stop(callId);
+        }
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.cancel(NOTIF_ID_INCOMING_CALL);

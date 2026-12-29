@@ -148,7 +148,8 @@ self.addEventListener('push', function (event) {
             renotify: true,
             silent: false,
             requireInteraction: true,
-            vibrate: [800, 300, 800, 300, 800, 300, 800],
+            timestamp: Date.now(),
+            vibrate: [1000, 400, 1000, 400, 1000, 400, 1000, 400, 1000],
             actions: [
               { action: 'answer', title: 'پاسخ' },
               { action: 'decline', title: 'رد تماس' },

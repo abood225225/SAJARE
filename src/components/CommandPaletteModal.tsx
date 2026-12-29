@@ -17,7 +17,6 @@ import {
   Wand2,
   CalendarHeart,
   BookOpen,
-  User,
   CornerDownLeft,
   ChevronLeft,
   ChevronRight,
@@ -26,6 +25,9 @@ import {
   RotateCcw,
   Film,
   Music,
+  Clock,
+  Globe,
+  Mic,
 } from 'lucide-react';
 import {
   CharityFundMember,
@@ -158,6 +160,158 @@ function truncateText(value: string, maxLen = 88): string {
   return `${clean.slice(0, maxLen).trim()}…`;
 }
 
+const RECENT_SEARCHES_KEY = 'sediqi_recent_searches_v1';
+const MAX_RECENT_SEARCHES = 5;
+
+function loadRecentSearches(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x): x is string => typeof x === 'string' && x.trim().length >= 2)
+      .slice(0, MAX_RECENT_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearches(items: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)));
+  } catch {
+    // Ignore storage quota or private mode failures
+  }
+}
+
+function isImageAvatarUrl(value?: string | null): boolean {
+  if (!value || typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('/')
+  );
+}
+
+const AVATAR_GRADIENTS = [
+  'from-[#1B4332] to-[#2D6A4F]',
+  'from-[#7F5539] to-[#9A6B2F]',
+  'from-[#1F5652] to-[#2E7C74]',
+  'from-[#4A5D3F] to-[#6B7E58]',
+  'from-[#5C3D2E] to-[#8C5E3C]',
+  'from-[#264653] to-[#2A6F72]',
+];
+
+function getInitialChar(name: string): string {
+  const clean = name.trim();
+  if (!clean) return '؟';
+  const cp = clean.codePointAt(0);
+  return cp ? String.fromCodePoint(cp) : clean.charAt(0);
+}
+
+function getAvatarGradient(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+}
+
+function MemberAvatarMedallion({
+  member,
+  displayName,
+}: {
+  member: FamilyMember;
+  displayName: string;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const avatarSrc = !imgFailed && isImageAvatarUrl(member.avatar) ? member.avatar!.trim() : '';
+  const initialSource = member.firstName || displayName;
+  const gradient = getAvatarGradient(member.id || displayName);
+  const ringClass = member.isDeceased
+    ? 'ring-[#9A6B2F]/35 dark:ring-amber-500/35'
+    : 'ring-[#1B4332]/25 dark:ring-emerald-400/30';
+
+  if (avatarSrc) {
+    return (
+      <span
+        className={`relative w-10 h-10 rounded-xl overflow-hidden shrink-0 ring-1 ${ringClass} bg-stone-100 dark:bg-slate-800 shadow-xs`}
+      >
+        <img
+          src={avatarSrc}
+          alt={displayName}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+          className={`w-full h-full object-cover ${member.isDeceased ? 'grayscale-[25%]' : ''}`}
+        />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`w-10 h-10 rounded-xl bg-gradient-to-br ${gradient} text-[#FDFBF7] flex items-center justify-center shrink-0 ring-1 ${ringClass} shadow-xs text-[15px] font-bold select-none`}
+      aria-hidden="true"
+    >
+      {getInitialChar(initialSource)}
+    </span>
+  );
+}
+
+const GROUP_TONES: Record<
+  CommandGroup,
+  { badgeBg: string; headerText: string }
+> = {
+  members: {
+    badgeBg: 'bg-[#1B4332]/10 dark:bg-emerald-500/15 text-[#1B4332] dark:text-emerald-300',
+    headerText: 'text-[#1B4332] dark:text-emerald-300',
+  },
+  ads: {
+    badgeBg: 'bg-[#B6874C]/15 dark:bg-amber-500/15 text-[#8A5A1E] dark:text-amber-300',
+    headerText: 'text-[#8A5A1E] dark:text-amber-300',
+  },
+  documents: {
+    badgeBg: 'bg-[#264653]/12 dark:bg-cyan-500/15 text-[#264653] dark:text-cyan-300',
+    headerText: 'text-[#264653] dark:text-cyan-300',
+  },
+  cemetery: {
+    badgeBg: 'bg-[#5F5649]/14 dark:bg-stone-500/20 text-[#4F473C] dark:text-stone-300',
+    headerText: 'text-[#5C5142] dark:text-stone-300',
+  },
+  memories: {
+    badgeBg: 'bg-[#9A5B32]/14 dark:bg-orange-500/15 text-[#8C4D26] dark:text-orange-300',
+    headerText: 'text-[#8C4D26] dark:text-orange-300',
+  },
+  charity: {
+    badgeBg: 'bg-emerald-700/12 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
+    headerText: 'text-emerald-800 dark:text-emerald-300',
+  },
+  reunion: {
+    badgeBg: 'bg-[#8F4A4A]/12 dark:bg-rose-500/15 text-[#7F3D3D] dark:text-rose-300',
+    headerText: 'text-[#7F3D3D] dark:text-rose-300',
+  },
+  quran: {
+    badgeBg: 'bg-[#0E6B6A]/12 dark:bg-teal-500/15 text-[#0E5E5D] dark:text-teal-300',
+    headerText: 'text-[#0E5E5D] dark:text-teal-300',
+  },
+  actions: {
+    badgeBg: 'bg-[#9A6B2F]/14 dark:bg-amber-500/15 text-[#7D541F] dark:text-amber-300',
+    headerText: 'text-[#7D541F] dark:text-amber-300',
+  },
+};
+
+/** Subtle inline Persian geometric motif for the search header backdrop. */
+const HEADER_PATTERN_STYLE: React.CSSProperties = {
+  backgroundImage: `url("data:image/svg+xml,%3Csvg width='56' height='56' viewBox='0 0 56 56' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%239A6B2F' stroke-width='0.65' stroke-opacity='0.22'%3E%3Cpolygon points='28,4 52,28 28,52 4,28'/%3E%3Crect x='14' y='14' width='28' height='28' transform='rotate(45 28 28)'/%3E%3Ccircle cx='28' cy='28' r='8'/%3E%3C/g%3E%3C/svg%3E")`,
+  backgroundSize: '56px 56px',
+};
+
 /** Highlights the first matching phrase in plain text without breaking RTL shaping. */
 function HighlightedText({ text, query }: { text: string; query: string }) {
   const trimmed = query.trim();
@@ -176,7 +330,7 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
   return (
     <>
       {before}
-      <mark className="bg-[#1B4332]/12 dark:bg-emerald-400/20 text-[#1B4332] dark:text-emerald-200 rounded-[3px] px-0.5 font-semibold">
+      <mark className="bg-[#B6874C]/25 dark:bg-amber-400/25 text-[#1B4332] dark:text-amber-100 rounded-[4px] px-0.5 font-semibold">
         {match}
       </mark>
       {after}
@@ -212,6 +366,7 @@ export default function CommandPaletteModal({
   const [showFilters, setShowFilters] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<CommandGroup | 'all'>('all');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
 
   const deferredQuery = useDeferredValue(query);
   const deferredLastName = useDeferredValue(lastName);
@@ -230,6 +385,39 @@ export default function CommandPaletteModal({
   const listRef = useRef<HTMLDivElement | null>(null);
   const keyboardNavRef = useRef(false);
 
+  const recordRecentSearch = useCallback((rawTerm: string) => {
+    const clean = rawTerm.trim();
+    if (clean.length < 2) return;
+    setRecentSearches((prev) => {
+      const next = [clean, ...prev.filter((item) => item !== clean)].slice(0, MAX_RECENT_SEARCHES);
+      saveRecentSearches(next);
+      return next;
+    });
+  }, []);
+
+  const removeRecentSearch = useCallback((term: string) => {
+    setRecentSearches((prev) => {
+      const next = prev.filter((item) => item !== term);
+      saveRecentSearches(next);
+      return next;
+    });
+  }, []);
+
+  const clearRecentSearches = useCallback(() => {
+    setRecentSearches([]);
+    saveRecentSearches([]);
+  }, []);
+
+  const visibleMemberCount = useMemo(() => {
+    let count = 0;
+    for (const m of Object.values(members)) {
+      if (m && m.id && !isFemaleMemberLocked(m, members, isGenderUnlocked)) {
+        count++;
+      }
+    }
+    return count;
+  }, [members, isGenderUnlocked]);
+
   // Reset cleanly on each open; skip autofocus on touch devices to avoid IME jump
   useEffect(() => {
     if (!isOpen) return;
@@ -241,6 +429,7 @@ export default function CommandPaletteModal({
     setShowFilters(false);
     setSelectedGroup('all');
     setActiveIndex(0);
+    setRecentSearches(loadRecentSearches());
 
     const isTouch =
       typeof window !== 'undefined' &&
@@ -612,7 +801,7 @@ export default function CommandPaletteModal({
         title: fullName,
         subtitle: subParts.join(' · '),
         keywords: fullName,
-        icon: <User className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
+        icon: <MemberAvatarMedallion member={m} displayName={fullName} />,
         onRun: () => {
           onSelectMember(m.id);
           onClose();
@@ -1173,12 +1362,13 @@ export default function CommandPaletteModal({
         setActiveIndex((prev) => (prev - 1 + orderedItems.length) % orderedItems.length);
       } else if (e.key === 'Enter' && orderedItems[activeIndex]) {
         e.preventDefault();
+        if (query.trim()) recordRecentSearch(query);
         orderedItems[activeIndex].onRun();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, orderedItems, activeIndex, onClose]);
+  }, [isOpen, orderedItems, activeIndex, onClose, query, recordRecentSearch]);
 
   useEffect(() => {
     if (!keyboardNavRef.current) return;
@@ -1192,9 +1382,23 @@ export default function CommandPaletteModal({
   const DisclosureIcon = isRtl ? ChevronLeft : ChevronRight;
   const highlightTerm = deferredQuery.trim() || deferredLastName.trim() || deferredFatherName.trim();
 
+  const handleRunItem = (item: CommandItem) => {
+    if (query.trim()) recordRecentSearch(query);
+    item.onRun();
+  };
+
+  const triggerVoiceFromTip = () => {
+    const micBtn = document.getElementById('voice-search-mic-btn');
+    if (micBtn) {
+      micBtn.click();
+    } else {
+      inputRef.current?.focus();
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-[10050] bg-slate-950/50 dark:bg-black/65 backdrop-blur-[6px] flex items-start justify-center pt-[4vh] sm:pt-[9vh] px-3 sm:px-6 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[10050] bg-[#171412]/55 dark:bg-black/70 backdrop-blur-[8px] flex items-start justify-center pt-[4vh] sm:pt-[8vh] px-3 sm:px-6 animate-in fade-in duration-150"
       onClick={onClose}
       id="command-palette-overlay"
       role="dialog"
@@ -1204,154 +1408,238 @@ export default function CommandPaletteModal({
       <div
         dir={dir}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-stone-200/90 dark:border-slate-800 overflow-hidden flex flex-col max-h-[88dvh] animate-in zoom-in-95 duration-150"
+        className="w-full max-w-2xl bg-[#FDFBF7] dark:bg-[#141923] rounded-3xl shadow-[0_24px_70px_-15px_rgba(27,67,50,0.28)] dark:shadow-[0_28px_80px_-15px_rgba(0,0,0,0.75)] border border-[#DED4C8]/90 dark:border-slate-700/70 overflow-hidden flex flex-col max-h-[88dvh] animate-in zoom-in-95 duration-200"
         id="command-palette-dialog"
       >
-        {/* Clean Search Header */}
-        <div className="shrink-0">
-          <div className="flex items-center gap-2 px-3 sm:px-4 h-[60px]">
-            <div className="w-9 h-9 rounded-xl bg-[#1B4332]/8 dark:bg-emerald-500/12 flex items-center justify-center shrink-0">
-              <Search className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />
-            </div>
+        {/* Top illuminated heritage accent bar */}
+        <div
+          className="h-[3px] w-full shrink-0 bg-gradient-to-l from-[#1B4332] via-[#C4964E] to-[#1B4332]"
+          aria-hidden="true"
+        />
 
-            <input
-              ref={inputRef}
-              type="text"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              enterKeyHint="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={tr('جستجو...', 'ابحث...', 'Search...')}
-              className="flex-1 bg-transparent text-[15px] sm:text-base text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none min-w-0 font-medium"
-              id="command-palette-input"
-            />
+        {/* Warm Heritage Search Header */}
+        <div className="relative shrink-0 bg-gradient-to-b from-[#F8F3E8] via-[#FCF9F3] to-[#FDFBF7] dark:from-[#1A242D] dark:via-[#161D27] dark:to-[#141923]">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-45 dark:opacity-20 [mask-image:linear-gradient(to_bottom,black_20%,transparent_100%)]"
+            style={HEADER_PATTERN_STYLE}
+            aria-hidden="true"
+          />
 
-            <VoiceSearchButton size="sm" onSearchResult={(spokenText) => setQuery(spokenText)} />
+          <div className="relative px-4 sm:px-5 pt-4 pb-3.5 space-y-3">
+            {/* Editorial Header Line */}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-[15px] sm:text-base font-extrabold text-[#1B4332] dark:text-[#F5EFE4] tracking-tight truncate">
+                  {tr('جستجوی هوشمند خاندان', 'البحث الذكي في العائلة', 'Family Search')}
+                </h2>
+                {visibleMemberCount > 0 && (
+                  <>
+                    <span aria-hidden="true" className="text-[#C4B7A6] dark:text-slate-600 text-xs">
+                      ·
+                    </span>
+                    <span className="text-[12px] font-medium text-[#7A6B57] dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0">
+                      {fmtDigits(visibleMemberCount)} {tr('عضو', 'عضو', 'members')}
+                    </span>
+                  </>
+                )}
+              </div>
 
-            <button
-              type="button"
-              onClick={() => setShowFilters((prev) => !prev)}
-              className={`min-w-[40px] min-h-[40px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40 ${
-                showFilters || activeFilterCount > 0
-                  ? 'bg-[#1B4332]/10 dark:bg-emerald-500/15 text-[#1B4332] dark:text-emerald-300'
-                  : 'text-slate-500 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-              title={tr('فیلترهای پیشرفته', 'عوامل التصفية', 'Filters')}
-              aria-label={tr('فیلترهای پیشرفته', 'عوامل التصفية', 'Filters')}
-              aria-expanded={showFilters}
-            >
-              <SlidersHorizontal className="w-4 h-4 shrink-0" />
-              {activeFilterCount > 0 && (
-                <span className="tabular-nums text-[11px]">{fmtDigits(activeFilterCount)}</span>
-              )}
-            </button>
-
-            {hasAnySearchText && (
               <button
                 type="button"
-                onClick={handleClearAll}
-                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40"
-                title={tr('پاک کردن', 'مسح', 'Clear')}
-                aria-label={tr('پاک کردن', 'مسح', 'Clear')}
+                onClick={onClose}
+                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-[#7A6B57] dark:text-slate-400 hover:text-[#1B4332] dark:hover:text-white hover:bg-[#1B4332]/8 dark:hover:bg-slate-800/80 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40"
+                aria-label={tr('بستن', 'إغلاق', 'Close')}
               >
-                <RotateCcw className="w-4 h-4" />
+                <X className="w-[18px] h-[18px]" />
               </button>
-            )}
+            </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40"
-              aria-label={tr('بستن', 'إغلاق', 'Close')}
+            {/* Tactile Framed Search Input Well */}
+            <div
+              className={`flex items-center gap-2 p-1.5 rounded-2xl bg-white dark:bg-[#0F141C] border transition-all duration-150 shadow-[0_4px_18px_-6px_rgba(74,55,40,0.12)] dark:shadow-[0_4px_18px_-6px_rgba(0,0,0,0.5)] ${
+                hasAnySearchText
+                  ? 'border-[#1B4332]/45 dark:border-emerald-500/45 ring-2 ring-[#1B4332]/10 dark:ring-emerald-500/15'
+                  : 'border-[#DED4C8] dark:border-slate-700/80 focus-within:border-[#1B4332]/55 dark:focus-within:border-amber-400/50 focus-within:ring-2 focus-within:ring-[#1B4332]/12 dark:focus-within:ring-amber-400/15'
+              }`}
             >
-              <X className="w-[18px] h-[18px]" />
-            </button>
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1B4332] to-[#2B6249] text-amber-100 flex items-center justify-center shrink-0 shadow-xs">
+                <Search className="w-[18px] h-[18px]" />
+              </div>
+
+              <input
+                ref={inputRef}
+                type="text"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                enterKeyHint="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={tr(
+                  'نام، فامیلی، یادداشت یا عنوان بخش...',
+                  'الاسم أو العائلة أو الملاحظة أو القسم...',
+                  'Name, surname, note, or section...'
+                )}
+                className="flex-1 bg-transparent text-[15px] sm:text-base text-[#241E19] dark:text-slate-100 placeholder:text-[#9C8E7E] dark:placeholder:text-slate-500 focus:outline-none min-w-0 font-medium px-1"
+                id="command-palette-input"
+              />
+
+              <VoiceSearchButton
+                size="sm"
+                onSearchResult={(spokenText) => setQuery(spokenText)}
+                className="min-w-[40px] min-h-[40px] rounded-xl text-[#1B4332] dark:text-emerald-300 hover:bg-[#1B4332]/10 dark:hover:bg-emerald-500/15"
+              />
+
+              <button
+                type="button"
+                onClick={() => setShowFilters((prev) => !prev)}
+                className={`min-w-[40px] min-h-[40px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-bold transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40 ${
+                  showFilters || activeFilterCount > 0
+                    ? 'bg-[#1B4332] text-white shadow-xs'
+                    : 'text-[#6B5D4D] dark:text-slate-400 hover:bg-[#F3ECE0] dark:hover:bg-slate-800 hover:text-[#1B4332] dark:hover:text-slate-100'
+                }`}
+                title={tr('فیلترهای پیشرفته', 'عوامل التصفية', 'Filters')}
+                aria-label={tr('فیلترهای پیشرفته', 'عوامل التصفية', 'Filters')}
+                aria-expanded={showFilters}
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                {activeFilterCount > 0 && (
+                  <span className="tabular-nums text-[11px]">{fmtDigits(activeFilterCount)}</span>
+                )}
+              </button>
+
+              {hasAnySearchText && (
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-[#7A6B57] dark:text-slate-400 hover:text-[#8F2D2D] dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40"
+                  title={tr('پاک کردن', 'مسح', 'Clear')}
+                  aria-label={tr('پاک کردن', 'مسح', 'Clear')}
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Collapsible Advanced Filters (hidden by default for an uncluttered search bar) */}
+          {/* Collapsible Advanced Filters with clear labels */}
           {showFilters && (
-            <div className="px-4 py-3 border-t border-stone-100 dark:border-slate-800/80 bg-stone-50/70 dark:bg-slate-950/40">
+            <div className="relative px-4 sm:px-5 py-3.5 border-t border-[#E8E0D4] dark:border-slate-800/80 bg-[#F5EFE4]/70 dark:bg-[#0F141C]/60 animate-in fade-in slide-in-from-top-1 duration-150">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <input
-                  type="text"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  placeholder={tr('نام خانوادگی', 'اسم العائلة', 'Last name')}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700/80 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
-                  id="cmd-adv-lastname"
-                />
-                <input
-                  type="text"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={fatherName}
-                  onChange={(e) => setFatherName(e.target.value)}
-                  placeholder={tr('نام پدر', 'اسم الأب', 'Father name')}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700/80 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
-                  id="cmd-adv-father"
-                />
-                <input
-                  type="text"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={grandfatherName}
-                  onChange={(e) => setGrandfatherName(e.target.value)}
-                  placeholder={tr('نام جد', 'اسم الجد', 'Grandfather')}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700/80 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
-                  id="cmd-adv-grandfather"
-                />
-                <input
-                  type="text"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={notesQuery}
-                  onChange={(e) => setNotesQuery(e.target.value)}
-                  placeholder={tr('متن / موضوع', 'نص / موضوع', 'Text / topic')}
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700/80 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
-                  id="cmd-adv-notes"
-                />
+                <label className="space-y-1 min-w-0">
+                  <span className="block text-[11px] font-semibold text-[#6B5D4D] dark:text-slate-400">
+                    {tr('نام خانوادگی', 'اسم العائلة', 'Last name')}
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    placeholder={tr('مثلاً صدیقی', 'مثال...', 'e.g. Sediqi')}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#141A24] border border-[#DDD2C4] dark:border-slate-700/80 text-xs sm:text-[13px] text-[#241E19] dark:text-slate-100 placeholder:text-[#A99B8A] focus:outline-none focus:border-[#1B4332] dark:focus:border-amber-400 focus:ring-2 focus:ring-[#1B4332]/15"
+                    id="cmd-adv-lastname"
+                  />
+                </label>
+                <label className="space-y-1 min-w-0">
+                  <span className="block text-[11px] font-semibold text-[#6B5D4D] dark:text-slate-400">
+                    {tr('نام پدر', 'اسم الأب', 'Father name')}
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={fatherName}
+                    onChange={(e) => setFatherName(e.target.value)}
+                    placeholder={tr('نام پدر', 'اسم الأب', 'Father')}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#141A24] border border-[#DDD2C4] dark:border-slate-700/80 text-xs sm:text-[13px] text-[#241E19] dark:text-slate-100 placeholder:text-[#A99B8A] focus:outline-none focus:border-[#1B4332] dark:focus:border-amber-400 focus:ring-2 focus:ring-[#1B4332]/15"
+                    id="cmd-adv-father"
+                  />
+                </label>
+                <label className="space-y-1 min-w-0">
+                  <span className="block text-[11px] font-semibold text-[#6B5D4D] dark:text-slate-400">
+                    {tr('نام جد', 'اسم الجد', 'Grandfather')}
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={grandfatherName}
+                    onChange={(e) => setGrandfatherName(e.target.value)}
+                    placeholder={tr('نام جد', 'اسم الجد', 'Grandfather')}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#141A24] border border-[#DDD2C4] dark:border-slate-700/80 text-xs sm:text-[13px] text-[#241E19] dark:text-slate-100 placeholder:text-[#A99B8A] focus:outline-none focus:border-[#1B4332] dark:focus:border-amber-400 focus:ring-2 focus:ring-[#1B4332]/15"
+                    id="cmd-adv-grandfather"
+                  />
+                </label>
+                <label className="space-y-1 min-w-0">
+                  <span className="block text-[11px] font-semibold text-[#6B5D4D] dark:text-slate-400">
+                    {tr('متن / موضوع', 'نص / موضوع', 'Text / topic')}
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={notesQuery}
+                    onChange={(e) => setNotesQuery(e.target.value)}
+                    placeholder={tr('یادداشت یا شغل', 'ملاحظة أو مهنة', 'Note or role')}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#141A24] border border-[#DDD2C4] dark:border-slate-700/80 text-xs sm:text-[13px] text-[#241E19] dark:text-slate-100 placeholder:text-[#A99B8A] focus:outline-none focus:border-[#1B4332] dark:focus:border-amber-400 focus:ring-2 focus:ring-[#1B4332]/15"
+                    id="cmd-adv-notes"
+                  />
+                </label>
               </div>
+              {activeFilterCount > 0 && (
+                <div className="mt-2.5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLastName('');
+                      setFatherName('');
+                      setGrandfatherName('');
+                      setNotesQuery('');
+                    }}
+                    className="text-[11.5px] font-semibold text-[#9A6B2F] dark:text-amber-300 hover:underline cursor-pointer"
+                  >
+                    {tr('پاک کردن فیلترها', 'مسح عوامل التصفية', 'Reset filters')}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
           {/* Category filter segmented tabs (shown ONLY when search matches 2+ categories) */}
           {deferredSearchActive && nonEmptyGroups.length > 1 && (
-            <div className="px-4 py-2 border-t border-stone-100 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
-              <div className="inline-flex items-center gap-1 p-1 bg-stone-100/90 dark:bg-slate-800/80 rounded-xl min-w-max">
+            <div className="relative px-4 sm:px-5 py-2.5 border-t border-[#E8E0D4]/90 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
+              <div className="inline-flex items-center gap-1 p-1 bg-[#F1EADE] dark:bg-slate-800/80 rounded-xl min-w-max">
                 <button
                   type="button"
                   onClick={() => setSelectedGroup('all')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     selectedGroup === 'all'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      ? 'bg-[#1B4332] text-white shadow-xs'
+                      : 'text-[#5C5042] dark:text-slate-300 hover:text-[#1B4332] dark:hover:text-white'
                   }`}
                 >
                   {tr('همه', 'الكل', 'All')}{' '}
-                  <span className="tabular-nums opacity-70">{fmtDigits(totalMatchesCount)}</span>
+                  <span className="tabular-nums opacity-80">{fmtDigits(totalMatchesCount)}</span>
                 </button>
                 {nonEmptyGroups.map((g) => (
                   <button
                     key={g.id}
                     type="button"
                     onClick={() => setSelectedGroup(g.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                       selectedGroup === g.id
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        ? 'bg-[#1B4332] text-white shadow-xs'
+                        : 'text-[#5C5042] dark:text-slate-300 hover:text-[#1B4332] dark:hover:text-white'
                     }`}
                   >
                     {g.shortLabel}{' '}
-                    <span className="tabular-nums opacity-70">
+                    <span className="tabular-nums opacity-80">
                       {fmtDigits(groupedResults[g.id].length)}
                     </span>
                   </button>
@@ -1361,105 +1649,239 @@ export default function CommandPaletteModal({
           )}
         </div>
 
-        {/* Body: ultra-clean calm state when idle; results ONLY when searching */}
+        {/* Body: warm welcoming idle view (keeps background sections hidden until search!) */}
         {!deferredSearchActive ? (
-          <div className="px-4 py-3 border-t border-stone-100 dark:border-slate-800/80 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-            <span className="truncate">
-              {tr(
-                'نام، فامیلی، یادداشت یا عنوان هر بخش را تایپ کنید.',
-                'اكتب الاسم أو الملاحظة أو عنوان أي قسم للبحث.',
-                'Type a name, note, or any section title to search.'
-              )}
-            </span>
-            <span className="hidden sm:inline shrink-0 text-[11px] text-slate-400 dark:text-slate-500">
-              Ctrl+K
-            </span>
+          <div className="px-4 sm:px-5 pb-5 pt-2 space-y-4 overflow-y-auto">
+            {recentSearches.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-[#ECE4D8] dark:border-slate-800/80">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-bold text-[#7A6B57] dark:text-slate-400">
+                    {tr('جستجوهای اخیر', 'عمليات البحث الأخيرة', 'Recent searches')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearRecentSearches}
+                    className="text-[11px] font-semibold text-[#9A6B2F] dark:text-amber-300/90 hover:underline cursor-pointer"
+                  >
+                    {tr('پاک کردن تاریخچه', 'مسح السجل', 'Clear')}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {recentSearches.map((term) => (
+                    <div
+                      key={term}
+                      className="inline-flex items-center rounded-xl bg-[#F4EDE1] dark:bg-slate-800/75 hover:bg-[#ECE1CE] dark:hover:bg-slate-700/80 transition-colors overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuery(term);
+                          inputRef.current?.focus();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#2E251E] dark:text-slate-200 cursor-pointer"
+                      >
+                        <Clock className="w-3.5 h-3.5 text-[#9A6B2F] dark:text-amber-400 shrink-0" />
+                        <span className="max-w-[160px] truncate">{term}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeRecentSearch(term)}
+                        className="px-2 py-2 text-[#8C7D6B] hover:text-[#8F2D2D] dark:hover:text-rose-300 transition-colors cursor-pointer"
+                        aria-label={tr('حذف', 'حذف', 'Remove')}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Interactive search capability cards — welcoming & warm without leaking hidden sections */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#ECE4D8] dark:border-slate-800/80">
+              <button
+                type="button"
+                onClick={() => inputRef.current?.focus()}
+                className={`group flex items-start gap-3 p-3.5 rounded-2xl bg-[#F4EFE6]/85 dark:bg-slate-800/50 hover:bg-[#EDE5D7] dark:hover:bg-slate-800 transition-colors cursor-pointer ${
+                  isRtl ? 'text-right' : 'text-left'
+                }`}
+              >
+                <span className="w-9 h-9 rounded-xl bg-[#1B4332]/12 dark:bg-emerald-500/15 text-[#1B4332] dark:text-emerald-300 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
+                  <Globe className="w-[18px] h-[18px]" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[13px] font-bold text-[#241E19] dark:text-slate-100">
+                    {tr('جستجوی چندزبانه', 'بحث متعدد اللغات', 'Multilingual')}
+                  </div>
+                  <div className="text-[11.5px] leading-relaxed text-[#7A6B57] dark:text-slate-400">
+                    {tr('فارسی، انگلیسی یا عربی', 'الفارسية أو الإنجليزية أو العربية', 'Persian, Arabic, or English')}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={triggerVoiceFromTip}
+                className={`group flex items-start gap-3 p-3.5 rounded-2xl bg-[#F4EFE6]/85 dark:bg-slate-800/50 hover:bg-[#EDE5D7] dark:hover:bg-slate-800 transition-colors cursor-pointer ${
+                  isRtl ? 'text-right' : 'text-left'
+                }`}
+              >
+                <span className="w-9 h-9 rounded-xl bg-[#B6874C]/18 dark:bg-amber-500/15 text-[#8A5A1E] dark:text-amber-300 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
+                  <Mic className="w-[18px] h-[18px]" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[13px] font-bold text-[#241E19] dark:text-slate-100">
+                    {tr('جستجوی صوتی', 'البحث الصوتي', 'Voice search')}
+                  </div>
+                  <div className="text-[11.5px] leading-relaxed text-[#7A6B57] dark:text-slate-400">
+                    {tr('نام موردنظر را با صدا بگویید', 'انطق الاسم للبحث فوراً', 'Speak a name to search')}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowFilters(true)}
+                className={`group flex items-start gap-3 p-3.5 rounded-2xl bg-[#F4EFE6]/85 dark:bg-slate-800/50 hover:bg-[#EDE5D7] dark:hover:bg-slate-800 transition-colors cursor-pointer ${
+                  isRtl ? 'text-right' : 'text-left'
+                }`}
+              >
+                <span className="w-9 h-9 rounded-xl bg-[#264653]/12 dark:bg-teal-500/15 text-[#264653] dark:text-teal-300 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105">
+                  <SlidersHorizontal className="w-[18px] h-[18px]" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[13px] font-bold text-[#241E19] dark:text-slate-100">
+                    {tr('نسب و یادداشت', 'النسب والملاحظات', 'Lineage & notes')}
+                  </div>
+                  <div className="text-[11.5px] leading-relaxed text-[#7A6B57] dark:text-slate-400">
+                    {tr('فیلتر پدر، جد و موضوعات', 'تصفية الأب والجد والموضوع', 'Filter father, notes & more')}
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1 text-[11.5px] text-[#8C7D6B] dark:text-slate-400">
+              <span>
+                {tr(
+                  'همه بخش‌ها، اسناد و اعضا در پس‌زمینه آماده جستجو هستند.',
+                  'جميع الأقسام والوثائق والأعضاء جاهزون للبحث في الخلفية.',
+                  'All sections, documents, and members are indexed in the background.'
+                )}
+              </span>
+              <span className="hidden sm:inline shrink-0 font-mono text-[11px] px-2 py-0.5 rounded-md bg-[#EFE7D9] dark:bg-slate-800 text-[#6B5D4D] dark:text-slate-300">
+                Ctrl+K
+              </span>
+            </div>
           </div>
         ) : (
           <div
             ref={listRef}
-            className="flex-1 min-h-0 overflow-y-auto border-t border-stone-100 dark:border-slate-800/80 py-2"
+            className="flex-1 min-h-0 overflow-y-auto border-t border-[#E8E0D4] dark:border-slate-800/80 py-2.5 bg-white/60 dark:bg-transparent"
             id="command-palette-results"
           >
             {orderedItems.length === 0 ? (
-              <div className="px-6 py-12 text-center space-y-3">
-                <div className="w-11 h-11 mx-auto rounded-2xl bg-stone-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500">
-                  <Search className="w-5 h-5" />
+              <div className="px-6 py-12 text-center space-y-4">
+                <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#F4ECE0] to-[#E9DEC9] dark:from-slate-800 dark:to-slate-700 flex items-center justify-center text-[#9A6B2F] dark:text-amber-300 shadow-xs">
+                  <Search className="w-6 h-6" />
                 </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <div className="space-y-1.5">
+                  <p className="text-[15px] font-bold text-[#241E19] dark:text-slate-100">
                     {tr('نتیجه‌ای یافت نشد', 'لم يتم العثور على نتائج', 'No results found')}
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                  <p className="text-xs text-[#7A6B57] dark:text-slate-400 max-w-sm mx-auto leading-relaxed">
                     {tr(
-                      'عبارت دیگری امتحان کنید یا فیلترها را پاک کنید.',
-                      'جرّب عبارة أخرى أو امسح عوامل التصفية.',
-                      'Try another term or clear active filters.'
+                      'عبارت دیگری امتحان کنید یا جستجوی دقیق‌تر را با فیلترهای پدر و نام خانوادگی انجام دهید.',
+                      'جرّب عبارة أخرى أو استخدم عوامل التصفية لتضييق البحث.',
+                      'Try a different phrase or narrow down using advanced filters.'
                     )}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleClearAll}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200/80 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{tr('پاک کردن جستجو', 'مسح البحث', 'Clear search')}</span>
-                </button>
+                <div className="flex items-center justify-center gap-2.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleClearAll}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#143326] text-xs font-bold text-white transition-colors cursor-pointer shadow-xs"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{tr('پاک کردن جستجو', 'مسح البحث', 'Clear search')}</span>
+                  </button>
+                  {!showFilters && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFilters(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#F1EADE] dark:bg-slate-800 hover:bg-[#E7DCCB] dark:hover:bg-slate-700 text-xs font-bold text-[#3C2F23] dark:text-slate-200 transition-colors cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>{tr('فیلترهای پیشرفته', 'عوامل التصفية', 'Open filters')}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {visibleGroups.map((group) => {
                   const items = groupedResults[group.id];
                   if (items.length === 0) return null;
+                  const tone = GROUP_TONES[group.id];
                   return (
                     <section key={group.id} aria-label={group.label}>
-                      <div className="px-4 py-1.5 flex items-center gap-2 text-[11.5px] font-semibold text-slate-500 dark:text-slate-400">
-                        <span>{group.label}</span>
-                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                      <div className="px-4 sm:px-5 py-1.5 flex items-center gap-2 text-[12px] font-bold">
+                        <span className={tone.headerText}>{group.label}</span>
+                        <span aria-hidden="true" className="text-[#CFC3B2] dark:text-slate-700">
                           ·
                         </span>
-                        <span className="tabular-nums">{fmtDigits(items.length)}</span>
+                        <span className="tabular-nums text-[#8C7D6B] dark:text-slate-400 font-semibold">
+                          {fmtDigits(items.length)}
+                        </span>
                       </div>
-                      <div className="divide-y divide-stone-100 dark:divide-slate-800/70">
+                      <div className="px-2 sm:px-3 space-y-1">
                         {items.map((item) => {
                           const idx = runningIndex++;
                           const isActive = idx === activeIndex;
+                          const isMember = item.group === 'members';
                           return (
                             <button
                               key={item.key}
                               type="button"
                               data-cmd-idx={idx}
                               onMouseEnter={() => setActiveIndex(idx)}
-                              onClick={item.onRun}
-                              className={`w-full min-h-[58px] flex items-center justify-between gap-3 px-4 py-2.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1B4332]/40 ${
+                              onClick={() => handleRunItem(item)}
+                              className={`w-full min-h-[62px] flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40 ${
                                 isRtl ? 'text-right' : 'text-left'
                               } ${
                                 isActive
-                                  ? 'bg-[#1B4332]/[0.07] dark:bg-emerald-500/12 text-slate-900 dark:text-white'
-                                  : 'hover:bg-stone-50 dark:hover:bg-slate-800/50 text-slate-800 dark:text-slate-100'
+                                  ? 'bg-gradient-to-l from-[#1B4332]/[0.10] via-[#F5EFE3] to-[#FDFBF7] dark:from-emerald-500/18 dark:via-slate-800/80 dark:to-slate-800/40 ring-1 ring-[#1B4332]/18 dark:ring-emerald-400/25 shadow-xs text-[#171412] dark:text-white'
+                                  : 'hover:bg-[#F5EFE4]/75 dark:hover:bg-slate-800/50 text-[#2C2621] dark:text-slate-100'
                               }`}
                             >
                               <div className="flex items-center gap-3 min-w-0">
-                                <span className="w-9 h-9 rounded-xl bg-stone-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
-                                  {item.icon}
-                                </span>
+                                {isMember ? (
+                                  item.icon
+                                ) : (
+                                  <span
+                                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tone.badgeBg}`}
+                                  >
+                                    {item.icon}
+                                  </span>
+                                )}
                                 <div className="min-w-0 space-y-0.5">
-                                  <div className="text-[14px] font-semibold truncate">
+                                  <div className="text-[14.5px] font-bold truncate">
                                     <HighlightedText text={item.title} query={highlightTerm} />
                                   </div>
                                   {item.subtitle && (
-                                    <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
+                                    <div className="text-[12px] text-[#7A6B57] dark:text-slate-400 truncate">
                                       {item.subtitle}
                                     </div>
                                   )}
                                 </div>
                               </div>
-                              <span className="shrink-0 text-slate-400 dark:text-slate-500">
+                              <span className="shrink-0 flex items-center">
                                 {isActive ? (
-                                  <CornerDownLeft className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />
+                                  <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#1B4332] text-white shadow-xs">
+                                    <CornerDownLeft className="w-4 h-4" />
+                                  </span>
                                 ) : (
-                                  <DisclosureIcon className="w-4 h-4" />
+                                  <DisclosureIcon className="w-4 h-4 text-[#A99B8A] dark:text-slate-500" />
                                 )}
                               </span>
                             </button>
@@ -1476,9 +1898,11 @@ export default function CommandPaletteModal({
 
         {/* Quiet desktop keyboard hints when results are visible */}
         {deferredSearchActive && orderedItems.length > 0 && (
-          <div className="hidden sm:flex items-center justify-between px-4 py-2 border-t border-stone-100 dark:border-slate-800/80 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+          <div className="hidden sm:flex items-center justify-between px-5 py-2.5 border-t border-[#E8E0D4] dark:border-slate-800/80 bg-[#F7F1E7]/70 dark:bg-[#0F141C]/50 text-[11.5px] text-[#7A6B57] dark:text-slate-400 shrink-0">
             <div className="flex items-center gap-2.5 tabular-nums">
-              <span>{tr('تعداد نتایج:', 'النتائج:', 'Results:')} {fmtDigits(orderedItems.length)}</span>
+              <span className="font-semibold text-[#1B4332] dark:text-emerald-300">
+                {fmtDigits(orderedItems.length)} {tr('نتیجه', 'نتيجة', 'results')}
+              </span>
               <span aria-hidden="true">·</span>
               <span>{tr('انتخاب: Enter', 'اختيار: Enter', 'Enter to open')}</span>
               <span aria-hidden="true">·</span>

@@ -4436,8 +4436,8 @@ if (strpos($action, 'chat_') === 0) {
                     continue;
                 }
 
-                // Auto-expire unanswered ringing calls after 45 seconds
-                if ($status === 'ringing' && $createdMs > 0 && ($nowMs - $createdMs) > 45000) {
+                // Auto-expire unanswered ringing calls after 65 seconds (matches Android CallStyle & full-screen UI)
+                if ($status === 'ringing' && $createdMs > 0 && ($nowMs - $createdMs) > 65000) {
                     $d['status'] = 'missed';
                     $d['endedAt'] = $nowIso;
                     $d['updatedAt'] = $nowIso;
@@ -4516,7 +4516,7 @@ if (strpos($action, 'chat_') === 0) {
                 if ($es !== 'ringing' && $es !== 'active') continue;
                 $eCreated = !empty($ed['createdAt']) ? ((int)@strtotime((string)$ed['createdAt']) * 1000) : 0;
                 $eUpdated = !empty($ed['updatedAt']) ? ((int)@strtotime((string)$ed['updatedAt']) * 1000) : $eCreated;
-                if ($es === 'ringing' && $eCreated > 0 && ($nowMs - $eCreated) > 45000) continue;
+                if ($es === 'ringing' && $eCreated > 0 && ($nowMs - $eCreated) > 65000) continue;
                 if ($es === 'active' && $eUpdated > 0 && ($nowMs - $eUpdated) > 1800000) continue;
                 $involvesCallee = ((string)($ed['callerId'] ?? '') === $calleeId) || ((string)($ed['calleeId'] ?? '') === $calleeId);
                 if ($involvesCallee) {
@@ -4578,7 +4578,7 @@ if (strpos($action, 'chat_') === 0) {
                         if (!$sd || (string)($sd['profileId'] ?? '') !== $calleeId) continue;
                         if (isset($sd['enabled']) && $sd['enabled'] === false) continue;
                         $sd['id'] = !empty($sd['id']) ? (string)$sd['id'] : (string)($srow['id'] ?? '');
-                        $sr = wpSendWebPush($sd, $payload, $vapid, $subject, 6, 45, 'high');
+                        $sr = wpSendWebPush($sd, $payload, $vapid, $subject, 6, 65, 'high');
                         if (!empty($sr['gone']) && !empty($sd['id'])) {
                             $chatDelDoc('chat_push_subscriptions', $sd['id']);
                         }
