@@ -1,0 +1,75 @@
+{
+  "id": "/",
+  "name": "شجره‌نامه خانوادگی صدیقی کاریان",
+  "short_name": "شجره صدیقی",
+  "description": "سامانه جامع و درختواره آنلاین و آفلاین شجره‌نامه خاندان بزرگ صدیقی و مشایخ کاریان",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#122e23",
+  "theme_color": "#122e23",
+  "orientation": "any",
+  "dir": "rtl",
+  "lang": "fa",
+  "prefer_related_applications": false,
+  "categories": ["lifestyle", "books", "education"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "درختواره شجره‌نامه",
+      "short_name": "درختواره",
+      "description": "مشاهده مستقیم درختواره تعاملی خاندان",
+      "url": "/",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "گزارش‌ها و تاریخچه",
+      "short_name": "گزارش‌ها",
+      "description": "مشاهده آمار نسل‌ها و پیشینه تاریخی خاندان",
+      "url": "/?tab=reports",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshot-mobile.png",
+      "sizes": "540x960",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "نمای موبایل درختواره شجره‌نامه صدیقی کاریان"
+    },
+    {
+      "src": "/screenshot-desktop.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "نمای دسکتاپ درختواره شجره‌نامه صدیقی کاریان"
+    }
+  ]
+}

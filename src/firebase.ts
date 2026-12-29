@@ -58,7 +58,7 @@ import {
 } from './types';
 import type { BranchColorConfig } from './utils/branchHelper';
 import { normalizeFamilyMembers, fetchNormalizedInitialData } from './utils/memberDataNormalizer';
-import { isCapacitorNativeApp } from './utils/platformApi';
+import { isCapacitorNativeApp, resolvePhpRelayPath } from './utils/platformApi';
 import { sanitizeCharityTransactionPublic, sanitizeCharityLoanPublic } from './utils/charityFundAnalytics';
 import { APP_VERSION } from './version';
 
@@ -531,7 +531,7 @@ export async function bumpRemoteDataRevision(reason = 'direct_client_write'): Pr
       }
     }
     if (!sameOriginPhpRelayUnsupported) {
-      const res = await fetchJsonWithTimeout('/api/cloud-relay.php?action=bump_revision', postOpts, 4000);
+      const res = await fetchJsonWithTimeout(resolvePhpRelayPath('/api/cloud-relay.php?action=bump_revision'), postOpts, 4000);
       if (res && res.status !== 404 && res.status !== 405 && res.json?.ok) {
         if (isPhpHostStorageResponse(res.json)) activateDedicatedHostMysqlMode();
         if (!isSettingsOnly && res.json?.dataRevision && reason !== 'submit_proposal' && reason !== 'reject_proposal') {
@@ -575,7 +575,7 @@ function isAdminSessionHint(): boolean {
 
 // Remember unsupported same-origin endpoints (e.g., 404 on static hosting or native Capacitor APK) so we don't re-hit 404s
 let sameOriginNodeApiUnsupported = isCapacitorNativeApp() || initialHostPinned;
-let sameOriginPhpRelayUnsupported = isCapacitorNativeApp();
+let sameOriginPhpRelayUnsupported = false;
 
 const FB_DOC_BASE_PATH = `projects/${firebaseConfig.projectId}/databases/${databaseId}/documents`;
 const FB_REST_BASE_URL = `https://firestore.googleapis.com/v1/${FB_DOC_BASE_PATH}`;
@@ -1447,10 +1447,10 @@ export async function fetchCloudSnapshotViaRelay(options?: {
 
       // Tier 2: Same-origin PHP backend (/api/cloud-relay.php?action=snapshot) on static/cPanel hosting
       if (!sameOriginPhpRelayUnsupported) {
-        let res = await fetchJsonWithTimeout(`/api/cloud-relay.php?action=snapshot&t=${Date.now()}${proposalsParam}`, { cache: 'no-store', headers: noCacheHeaders }, 12000);
+        let res = await fetchJsonWithTimeout(resolvePhpRelayPath(`/api/cloud-relay.php?action=snapshot&t=${Date.now()}${proposalsParam}`), { cache: 'no-store', headers: noCacheHeaders }, 12000);
         if (!res && dedicatedHostMysqlActive) {
           await new Promise((r) => setTimeout(r, 450));
-          res = await fetchJsonWithTimeout(`/api/cloud-relay.php?action=snapshot&t=${Date.now()}${proposalsParam}`, { cache: 'no-store', headers: noCacheHeaders }, 14000);
+          res = await fetchJsonWithTimeout(resolvePhpRelayPath(`/api/cloud-relay.php?action=snapshot&t=${Date.now()}${proposalsParam}`), { cache: 'no-store', headers: noCacheHeaders }, 14000);
         }
         if (res) {
           if (res.status === 404 || res.status === 405 || !res.json || typeof res.json.ok !== 'boolean') {
@@ -1551,7 +1551,7 @@ export async function fetchProposalsOnlyViaRelay(force = true, onlyPending = fal
 
     // Tier 2: Same-origin PHP backend (/api/cloud-relay.php?action=proposals)
     if (!sameOriginPhpRelayUnsupported) {
-      const res = await fetchJsonWithTimeout(`/api/cloud-relay.php?action=proposals${pendingParam}&t=${Date.now()}`, { cache: 'no-store', headers: noCacheHeaders }, 15000);
+      const res = await fetchJsonWithTimeout(resolvePhpRelayPath(`/api/cloud-relay.php?action=proposals${pendingParam}&t=${Date.now()}`), { cache: 'no-store', headers: noCacheHeaders }, 15000);
       if (res) {
         if (res.status === 404 || res.status === 405 || !res.json || typeof res.json.ok !== 'boolean') {
           if (!dedicatedHostMysqlActive) sameOriginPhpRelayUnsupported = true;
@@ -1675,7 +1675,7 @@ export async function writeViaServerRelay(action: string, payload: any): Promise
 
   // Tier 2: Same-origin PHP backend (/api/cloud-relay.php?action=write)
   if (!sameOriginPhpRelayUnsupported) {
-    const res = await fetchJsonWithTimeout('/api/cloud-relay.php?action=write', postOpts, relayTimeoutMs);
+    const res = await fetchJsonWithTimeout(resolvePhpRelayPath('/api/cloud-relay.php?action=write'), postOpts, relayTimeoutMs);
     recordPhpHostEngineInfo(res?.json);
     if (isPhpHostStorageResponse(res?.json) || res?.json?.storageEngine === 'mysql_error') {
       activateDedicatedHostMysqlMode();
@@ -1838,12 +1838,12 @@ export const authReadyPromise = Promise.resolve();
 
 // Test whether host MySQL/SQLite PHP backend is active first (zero Firestore reads), otherwise probe direct Firestore
 async function testConnection(): Promise<boolean> {
-  if (typeof window !== 'undefined' && !isCapacitorNativeApp() && !sameOriginPhpRelayUnsupported) {
+  if (typeof window !== 'undefined' && !sameOriginPhpRelayUnsupported) {
     try {
-      let verRes = await fetchJsonWithTimeout(`/api/cloud-relay.php?action=version&t=${Date.now()}`, { cache: 'no-store' }, 8000);
+      let verRes = await fetchJsonWithTimeout(resolvePhpRelayPath(`/api/cloud-relay.php?action=version&t=${Date.now()}`), { cache: 'no-store' }, 8000);
       if (!verRes && typeof navigator !== 'undefined' && navigator.onLine) {
         await new Promise((r) => setTimeout(r, 400));
-        verRes = await fetchJsonWithTimeout(`/api/cloud-relay.php?action=version&t=${Date.now()}`, { cache: 'no-store' }, 9000);
+        verRes = await fetchJsonWithTimeout(resolvePhpRelayPath(`/api/cloud-relay.php?action=version&t=${Date.now()}`), { cache: 'no-store' }, 9000);
       }
       if (verRes && verRes.status === 200 && verRes.json && typeof verRes.json.ok === 'boolean') {
         recordPhpHostEngineInfo(verRes.json);
@@ -5671,7 +5671,7 @@ export async function loadCemeteryMapFromCloud(): Promise<CloudCemeteryMapRecord
 
   // Tier 2: Same-origin PHP relay
   if (!sameOriginPhpRelayUnsupported) {
-    const res = await fetchJsonWithTimeout('/api/cloud-relay.php?action=cemetery_map', { cache: 'no-store' }, 14000);
+    const res = await fetchJsonWithTimeout(resolvePhpRelayPath('/api/cloud-relay.php?action=cemetery_map'), { cache: 'no-store' }, 14000);
     if (res) {
       if (res.status === 404 || res.status === 405 || !res.json || typeof res.json.ok !== 'boolean') {
         if (!dedicatedHostMysqlActive) sameOriginPhpRelayUnsupported = true;
@@ -6352,7 +6352,7 @@ export async function fetchServerCloudDiagnostics(options?: {
 
   if (!sameOriginPhpRelayUnsupported) {
     const res = await fetchJsonWithTimeout(
-      `/api/cloud-relay.php?action=diagnostics&t=${Date.now()}${probeParam}${probeWriteParam}`,
+      resolvePhpRelayPath(`/api/cloud-relay.php?action=diagnostics&t=${Date.now()}${probeParam}${probeWriteParam}`),
       { cache: 'no-store', headers: noCacheHeaders },
       timeoutMs
     );
@@ -6447,7 +6447,7 @@ export async function migrateCurrentDataToHostMysql(params: {
   } catch {}
 
   try {
-    const res = await fetch('/api/cloud-relay.php?action=import_backup', {
+    const res = await fetch(resolvePhpRelayPath('/api/cloud-relay.php?action=import_backup'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -6493,7 +6493,7 @@ export async function configureHostMysqlDatabase(params: {
     token = sessionStorage.getItem('shajareh_admin_session_token_v1') || '';
   } catch {}
   try {
-    const res = await fetch('/api/cloud-relay.php?action=save_mysql_config', {
+    const res = await fetch(resolvePhpRelayPath('/api/cloud-relay.php?action=save_mysql_config'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -7263,7 +7263,7 @@ export async function fetchAuthorizedCharityRecords(token: string): Promise<Auth
 
   if (!sameOriginPhpRelayUnsupported) {
     try {
-      const res = await fetchJsonWithTimeout(`/api/cloud-relay.php?action=charity_authorized_records&t=${Date.now()}`, { cache: 'no-store', headers }, 9000);
+      const res = await fetchJsonWithTimeout(resolvePhpRelayPath(`/api/cloud-relay.php?action=charity_authorized_records&t=${Date.now()}`), { cache: 'no-store', headers }, 9000);
       if (res) {
         if (res.status === 404 || res.status === 405 || !res.json || typeof res.json.ok !== 'boolean') {
           if (!dedicatedHostMysqlActive) sameOriginPhpRelayUnsupported = true;

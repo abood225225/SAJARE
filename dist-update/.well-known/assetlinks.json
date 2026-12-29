@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.sediqi.familytree",
+        "sha256_cert_fingerprints": ["0B:2B:95:05:3A:56:D3:2E:D7:61:FE:67:1B:37:15:7D:40:98:25:26:71:C2:91:21:D3:EA:BC:37:C3:EA:EA:5F"]
+      }
+    }]

@@ -3074,7 +3074,7 @@ export default function FamilyTreeCanvas({
         }
 
         return true;
-      });
+      }).slice(0, 35);
     } catch (err) {
       console.error('mobileAdvFilteredNodes search error:', err);
       return [];
@@ -5215,6 +5215,11 @@ export default function FamilyTreeCanvas({
             <div className="relative flex-1">
               <input
                 type="text"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                enterKeyHint="search"
                 placeholder={t('canvas.searchPlaceholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -5234,8 +5239,13 @@ export default function FamilyTreeCanvas({
                   className={`absolute top-full right-0 left-0 mt-1.5 bg-white/90 dark:bg-slate-900/88 backdrop-blur-2xl border border-white/80 dark:border-white/12 rounded-2xl shadow-[0_14px_40px_rgba(18,46,35,0.14)] max-h-56 overflow-y-auto z-30 p-1.5 ${isRtl ? 'text-right' : 'text-left'}`}
                   id="search-results-popover"
                 >
-                  {filteredNodes.map((n, idx) => {
-                    const noteMatch = memberMatchesNotesOrBio(n.member, searchQuery.trim(), language);
+                  {filteredNodes.slice(0, 30).map((n, idx) => {
+                    let noteMatch: { matched: boolean; snippet?: string } = { matched: false };
+                    try {
+                      noteMatch = memberMatchesNotesOrBio(n.member, searchQuery.trim(), language);
+                    } catch {
+                      noteMatch = { matched: false };
+                    }
                     const father = n.member?.fatherId && members ? members[n.member.fatherId] : null;
                     const isProtectedRes = isMemberPrivacyMasked(n.member);
                     const displayFullName = getLocalizedMemberFullName(n.member, language, {
@@ -10130,6 +10140,11 @@ export default function FamilyTreeCanvas({
                 <div className="relative">
                   <input
                     type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="search"
                     placeholder={tr('مثلاً: عبدالخالق', 'مثال: عبد الخالق', 'e.g. Abdalkhaleq')}
                     value={advFirstName}
                     onChange={(e) => setAdvFirstName(e.target.value)}
@@ -10146,6 +10161,11 @@ export default function FamilyTreeCanvas({
                 <div className="relative">
                   <input
                     type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="search"
                     placeholder={tr('مثلاً: عبدالله', 'مثال: عبد الله', 'e.g. Abdullah')}
                     value={advFatherName}
                     onChange={(e) => setAdvFatherName(e.target.value)}
@@ -10162,6 +10182,11 @@ export default function FamilyTreeCanvas({
                 <div className="relative">
                   <input
                     type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="search"
                     placeholder={tr('مثلاً: عبدالله', 'مثال: عبد الله', 'e.g. Abdullah')}
                     value={advGrandfatherName}
                     onChange={(e) => setAdvGrandfatherName(e.target.value)}
@@ -10178,6 +10203,11 @@ export default function FamilyTreeCanvas({
                 <div className="relative">
                   <input
                     type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="search"
                     placeholder={tr('مثلاً: صدیقی', 'مثال: الصديقي', 'e.g. Seddiqi')}
                     value={advLastName}
                     onChange={(e) => setAdvLastName(e.target.value)}

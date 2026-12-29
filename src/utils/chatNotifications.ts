@@ -1,3 +1,8 @@
+import {
+  isNativeCallBridgeAvailable,
+  showNativeChatMessageNotification,
+} from './nativeCallBridge';
+
 export interface ChatNotificationPrefs {
   enabled: boolean;
   showPreview: boolean;
@@ -191,12 +196,18 @@ async function getActiveSwRegistration(): Promise<ServiceWorkerRegistration | un
 
 async function displayBrowserNotification(
   title: string,
-  options: NotificationOptions & { renotify?: boolean }
+  options: NotificationOptions & { renotify?: boolean; vibrate?: number[] }
 ): Promise<boolean> {
   try {
     const reg = await getActiveSwRegistration();
     if (reg && typeof reg.showNotification === 'function') {
-      await reg.showNotification(title, options);
+      try {
+        await reg.showNotification(title, options);
+      } catch {
+        const cleanOpts = { ...options };
+        delete cleanOpts.vibrate;
+        await reg.showNotification(title, cleanOpts);
+      }
       return true;
     }
   } catch {
@@ -224,12 +235,12 @@ export async function triggerNewChatMessageNotification(
   senderName: string,
   messagePreview: string,
   unreadCount: number,
-  profileId?: string | null
+  profileId?: string | null,
+  roomId?: string
 ): Promise<void> {
-  if (typeof window === 'undefined' || typeof Notification === 'undefined') return;
+  if (typeof window === 'undefined') return;
   const prefs = getChatNotificationPrefs(profileId);
   if (!prefs.enabled) return;
-  if (Notification.permission !== 'granted') return;
 
   // Coalesce rapid bursts so the device doesn't buzz repeatedly
   const now = Date.now();
@@ -252,14 +263,29 @@ export async function triggerNewChatMessageNotification(
       ? `${unreadCount} پیام جدید در چت خانواده دارید`
       : 'یک پیام جدید در چت خانواده دارید';
 
-  const options: NotificationOptions & { renotify?: boolean } = {
+  // Use native Android notification channel inside Capacitor APK (WebView Notification API does not deliver sound/banners reliably)
+  if (isNativeCallBridgeAvailable()) {
+    await showNativeChatMessageNotification({
+      roomId: roomId || '',
+      title,
+      body,
+      unreadCount,
+    });
+    return;
+  }
+
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+
+  const options: NotificationOptions & { renotify?: boolean; vibrate?: number[] } = {
     body,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
     dir: 'rtl',
     lang: 'fa',
-    tag: 'seddiqi-family-chat',
+    tag: roomId ? `seddiqi-family-chat-${roomId}` : 'seddiqi-family-chat',
     renotify: true,
+    silent: false,
+    vibrate: [240, 120, 240],
     data: { url: '/?chat=true' },
   };
 
@@ -269,6 +295,31 @@ export async function triggerNewChatMessageNotification(
 export async function sendTestChatNotification(
   profileId?: string | null
 ): Promise<TestNotificationResult> {
+  if (isNativeCallBridgeAvailable()) {
+    const shown = await showNativeChatMessageNotification({
+      roomId: 'test',
+      title: 'تست اعلان چت خانواده',
+      body: 'اگر این پیام و صدا را دریافت کردید، اعلان پیام‌ها و تماس‌های اندروید فعال است.',
+      unreadCount: 1,
+    });
+    if (shown) {
+      return {
+        ok: true,
+        badgeSet: true,
+        messageFa: 'اعلان واقعی اندروید ارسال شد! پیام‌ها و تماس‌ها حتی در حالت بسته بودن برنامه با صدا اطلاع‌رسانی می‌شوند.',
+        messageAr: 'تم إرسال إشعار أندرويد حقيقي بنجاح.',
+        messageEn: 'Native Android notification sent successfully.',
+      };
+    }
+    return {
+      ok: false,
+      badgeSet: false,
+      messageFa: 'نمایش اعلان در اندروید انجام نشد؛ مجوز اعلان برنامه را در تنظیمات گوشی بررسی کنید.',
+      messageAr: 'تعذر عرض إشعار أندرويد؛ تحقق من صلاحية الإشعارات.',
+      messageEn: 'Could not display Android notification; check app notification permission.',
+    };
+  }
+
   const diag = getChatNotificationDiagnostics();
   if (!diag.isSecureContext) {
     return {

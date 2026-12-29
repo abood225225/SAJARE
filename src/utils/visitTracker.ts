@@ -10,7 +10,7 @@ import {
 } from '../firebase';
 import { doc, setDoc, onSnapshot, getDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { isCapacitorNativeApp, resolveBackendApiUrl } from './platformApi';
+import { isCapacitorNativeApp, resolveBackendApiUrl, resolvePhpRelayPath } from './platformApi';
 
 export interface RecentVisitLog {
   id: string;
@@ -54,7 +54,7 @@ const FB_DATABASE_ID =
 const FB_REST_BASE_URL = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${encodeURIComponent(FB_DATABASE_ID)}/documents`;
 
 let sameOriginNodeAnalyticsUnsupported = isCapacitorNativeApp();
-let sameOriginPhpAnalyticsUnsupported = isCapacitorNativeApp();
+let sameOriginPhpAnalyticsUnsupported = false;
 
 /**
  * Convert numbers to Persian Digits
@@ -488,7 +488,7 @@ async function callAnalyticsEndpoint(
   if (!sameOriginPhpAnalyticsUnsupported) {
     const phpQuery = endpoint === 'visits' ? `&t=${Date.now()}` : '';
     const phpPath = `/api/cloud-relay.php?action=analytics_${endpoint}${phpQuery}`;
-    const res = await tryFetch(resolveBackendApiUrl(phpPath));
+    const res = await tryFetch(resolvePhpRelayPath(phpPath));
     if (res.quotaExceeded && res.json?.storageEngine !== 'mysql' && res.json?.storageEngine !== 'sqlite') return null;
     if (res.unsupported) {
       sameOriginPhpAnalyticsUnsupported = true;

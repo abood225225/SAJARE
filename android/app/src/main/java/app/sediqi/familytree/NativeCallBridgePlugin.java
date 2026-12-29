@@ -35,8 +35,11 @@ public class NativeCallBridgePlugin extends Plugin {
         String authToken = call.getString("authToken", "");
         String profileId = call.getString("profileId", "");
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
+        boolean notifEnabled = !Boolean.FALSE.equals(call.getBoolean("notificationsEnabled", true));
+        boolean showPreview = !Boolean.FALSE.equals(call.getBoolean("showPreview", true));
 
         CallPrefs.saveConfig(ctx, baseUrl, authToken, profileId, enabled);
+        CallPrefs.setChatNotifPrefs(ctx, notifEnabled, showPreview);
         IncomingCallNotificationHelper.ensureChannels(ctx);
 
         if (CallPrefs.isEnabled(ctx)) {
@@ -91,6 +94,36 @@ public class NativeCallBridgePlugin extends Plugin {
             ret.put("callId", "");
             ret.put("action", "");
         }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void showMessageNotification(PluginCall call) {
+        Context ctx = getContext();
+        String roomId = call.getString("roomId", "");
+        String title = call.getString("title", "پیام جدید در چت خانواده");
+        String body = call.getString("body", "یک پیام جدید دریافت کردید");
+        Integer countObj = call.getInt("unreadCount", 1);
+        int unreadCount = countObj != null ? countObj : 1;
+        IncomingCallNotificationHelper.showChatMessageNotification(ctx, roomId, title, body, unreadCount);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearMessageNotifications(PluginCall call) {
+        IncomingCallNotificationHelper.cancelChatMessageNotifications(getContext());
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void consumePendingOpenChat(PluginCall call) {
+        boolean open = CallPrefs.consumePendingOpenChat(getContext());
+        JSObject ret = new JSObject();
+        ret.put("open", open);
         call.resolve(ret);
     }
 
@@ -181,9 +214,10 @@ public class NativeCallBridgePlugin extends Plugin {
             ActivityCompat.requestPermissions(getActivity(), needed.toArray(new String[0]), REQ_CALL_PERMS);
         }
 
-        // On Android 14+ (API 34+), open the system Full-Screen Intent toggle if not yet granted
+        // On Android 14+ (API 34+), open the system Full-Screen Intent toggle if requested & not yet granted
+        boolean shouldOpenFsSettings = !Boolean.FALSE.equals(call.getBoolean("openFullScreenSettings", true));
         boolean openedFullScreenSettings = false;
-        if (Build.VERSION.SDK_INT >= 34 && getActivity() != null) {
+        if (shouldOpenFsSettings && Build.VERSION.SDK_INT >= 34 && getActivity() != null) {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null && !nm.canUseFullScreenIntent()) {
                 try {

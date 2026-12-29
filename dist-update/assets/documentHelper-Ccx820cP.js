@@ -1,0 +1,4 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */function t(n){if(!n)return!1;const s=(n.title||"").trim().toLowerCase(),i=(n.notes||"").trim().toLowerCase(),e=`${s} ${i}`,c=e.includes("شناسنامه")||e.includes("کارت ملی")||e.includes("پایان خدمت")||e.includes("گواهی ولادت")||e.includes("گواهی تولد")||e.includes("گواهی فوت")||e.includes("گواهی وفات")||e.includes("عقدنامه")||e.includes("سند ازدواج"),u=e.includes("دست‌نوشته")||e.includes("دست نوشته")||e.includes("دستخط")||e.includes("دست خط")||e.includes("اسناد خانوادگی"),l=e.includes("وقف‌نامه")||e.includes("وقف نامه")||e.includes("وقف")||e.includes("وصیت‌نامه")||e.includes("وصیت نامه")||e.includes("وصیت"),d=e.includes("سند قدیمی")||e.includes("قباله")||e.includes("بنچاق")||e.includes("سند کهن")||e.includes("سند کهنه")||e.includes("تاریخی")||e.includes("طومار");return!!(u||l||d)}export{t as i};

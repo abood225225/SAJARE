@@ -6,6 +6,17 @@
 require_once __DIR__ . '/mysql-adapter.php';
 require_once __DIR__ . '/web-push.php';
 
+// Enable gzip compression when supported to speed up JSON transfers on weak Iranian mobile internet
+if (
+    !headers_sent() &&
+    extension_loaded('zlib') &&
+    !ini_get('zlib.output_compression') &&
+    isset($_SERVER['HTTP_ACCEPT_ENCODING']) &&
+    stripos((string)$_SERVER['HTTP_ACCEPT_ENCODING'], 'gzip') !== false
+) {
+    @ob_start('ob_gzhandler');
+}
+
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-cache, no-store, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -3125,7 +3136,7 @@ function phpChatSanitizeProfile($data, $fallbackId = '') {
 }
 
 function phpChatIsE2eeCiphertext($text) {
-    return is_string($text) && strpos($text, '🔒E2EE1:') === 0;
+    return is_string($text) && (strpos($text, '🔒E2EE1:') === 0 || strpos($text, '🔒E2EE2:') === 0);
 }
 
 function phpChatCallRelayDir($callId) {
@@ -4103,7 +4114,7 @@ if (strpos($action, 'chat_') === 0) {
                                     'tag' => 'seddiqi-family-chat-' . $roomId,
                                     'unreadCount' => $unreadNum,
                                 ];
-                                $sendRes = wpSendWebPush($sd, $payload, $vapid, $subject, 3);
+                                $sendRes = wpSendWebPush($sd, $payload, $vapid, $subject, 5, 86400, 'high');
                                 if (!empty($sendRes['gone']) && !empty($sd['id'])) {
                                     $chatDelDoc('chat_push_subscriptions', $sd['id']);
                                 }
@@ -4567,7 +4578,7 @@ if (strpos($action, 'chat_') === 0) {
                         if (!$sd || (string)($sd['profileId'] ?? '') !== $calleeId) continue;
                         if (isset($sd['enabled']) && $sd['enabled'] === false) continue;
                         $sd['id'] = !empty($sd['id']) ? (string)$sd['id'] : (string)($srow['id'] ?? '');
-                        $sr = wpSendWebPush($sd, $payload, $vapid, $subject, 3);
+                        $sr = wpSendWebPush($sd, $payload, $vapid, $subject, 6, 45, 'high');
                         if (!empty($sr['gone']) && !empty($sd['id'])) {
                             $chatDelDoc('chat_push_subscriptions', $sd['id']);
                         }
@@ -4835,6 +4846,39 @@ if (strpos($action, 'chat_') === 0) {
                         'lastMessageAt' => $nowIso,
                         'updatedAt' => $nowIso,
                     ], true);
+                }
+                // Dismiss persistent incoming-call Web Push notifications immediately when caller cancels or call ends
+                $pushSupport = wpCheckServerSupport();
+                if ($pushSupport['supported'] && ($prevStatus === 'ringing' || $prevStatus === 'active')) {
+                    $vapid = phpChatGetOrCreateVapidKeys($chatGetDoc, $chatSetDoc);
+                    if (is_array($vapid)) {
+                        $allSubs = $chatListCol('chat_push_subscriptions');
+                        $subject = wpGetDefaultSubject();
+                        $calleeTargetId = (string)($call['calleeId'] ?? '');
+                        $callerTargetId = (string)($call['callerId'] ?? '');
+                        $notifyTargets = array_unique(array_filter([$calleeTargetId, $callerTargetId], function ($id) use ($selfId) {
+                            return $id !== '' && $id !== $selfId;
+                        }));
+                        $endPayload = [
+                            'type' => 'call_ended',
+                            'callId' => $callId,
+                            'status' => $finalStatus,
+                            'tag' => 'seddiqi-chat-call-' . $callId,
+                        ];
+                        $sentEnd = 0;
+                        foreach ($allSubs as $srow) {
+                            $sd = is_array($srow['data'] ?? null) ? $srow['data'] : null;
+                            if (!$sd || !in_array((string)($sd['profileId'] ?? ''), $notifyTargets, true)) continue;
+                            if (isset($sd['enabled']) && $sd['enabled'] === false) continue;
+                            $sd['id'] = !empty($sd['id']) ? (string)$sd['id'] : (string)($srow['id'] ?? '');
+                            $sr = wpSendWebPush($sd, $endPayload, $vapid, $subject, 3, 30, 'high');
+                            if (!empty($sr['gone']) && !empty($sd['id'])) {
+                                $chatDelDoc('chat_push_subscriptions', $sd['id']);
+                            }
+                            $sentEnd++;
+                            if ($sentEnd >= 6) break;
+                        }
+                    }
                 }
             }
             jsonExit(['ok' => true, 'call' => $call, 'storageEngine' => $storageEngine]);

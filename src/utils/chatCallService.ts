@@ -11,6 +11,7 @@ import {
 import { db } from '../firebase';
 import type { ChatCallKind, ChatCallRelayMode, ChatCallSession, ChatCallStatus } from '../types';
 import { getStoredChatSession, isPhpChatBackendActive } from './chatService';
+import { buildPhpRelayApiUrl } from './platformApi';
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: ['stun:stun.cloudflare.com:3478'] },
@@ -40,7 +41,13 @@ function getChatToken(): string {
 
 async function phpCallRequest(
   action: string,
-  options: { method?: 'GET' | 'POST'; body?: Record<string, unknown>; params?: Record<string, string | number> } = {}
+  options: {
+    method?: 'GET' | 'POST';
+    body?: Record<string, unknown>;
+    params?: Record<string, string | number>;
+    timeoutMs?: number;
+    keepalive?: boolean;
+  } = {}
 ): Promise<{ res: Response; data: Record<string, any> | null }> {
   const token = getChatToken();
   const headers: Record<string, string> = {};
@@ -49,31 +56,28 @@ async function phpCallRequest(
     headers.Authorization = `Bearer ${token}`;
     headers['X-Auth-Token'] = token;
   }
-  const sp = new URLSearchParams();
-  sp.set('action', action);
-  if (options.params) {
-    for (const [k, v] of Object.entries(options.params)) {
-      sp.set(k, String(v));
-    }
-  }
-  sp.set('_t', String(Date.now()));
-  const res = await fetch(
-    `/api/cloud-relay.php?${sp.toString()}`,
-    {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 6000);
+  try {
+    const res = await fetch(buildPhpRelayApiUrl(action, options.params), {
       method: options.method || (options.body ? 'POST' : 'GET'),
       headers,
       body: options.body ? JSON.stringify(options.body) : undefined,
       cache: 'no-store',
+      keepalive: options.keepalive,
+      signal: controller.signal,
+    });
+    let data: Record<string, any> | null = null;
+    try {
+      const txt = (await res.text()).trim();
+      if (txt && !txt.startsWith('<')) data = JSON.parse(txt);
+    } catch {
+      data = null;
     }
-  );
-  let data: Record<string, any> | null = null;
-  try {
-    const txt = (await res.text()).trim();
-    if (txt && !txt.startsWith('<')) data = JSON.parse(txt);
-  } catch {
-    data = null;
+    return { res, data };
+  } finally {
+    window.clearTimeout(timer);
   }
-  return { res, data };
 }
 
 export async function fetchCallIceConfig(): Promise<CallIceConfigResult> {
@@ -303,6 +307,7 @@ export async function pushCallRelayPacketApi(
   try {
     const { res, data } = await phpCallRequest('chat_call_relay_push', {
       method: 'POST',
+      timeoutMs: 3200,
       body: {
         callId,
         seq: packet.seq,
@@ -328,6 +333,7 @@ export async function pullCallRelayPacketsApi(
   try {
     const { res, data } = await phpCallRequest('chat_call_relay_pull', {
       method: 'GET',
+      timeoutMs: 3200,
       params: { callId, after: afterSeq },
     });
     if (res.ok && data?.ok) {
@@ -387,6 +393,8 @@ export async function endCallApi(
   if (isPhpChatBackendActive()) {
     await phpCallRequest('chat_call_end', {
       method: 'POST',
+      timeoutMs: 3500,
+      keepalive: true,
       body: { callId, status },
     }).catch(() => {});
     return;

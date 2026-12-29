@@ -6,6 +6,23 @@
 export const REMOTE_BACKEND_ORIGIN =
   'https://ais-pre-gc2mw65bwstjkcrctnijm2-64644908333.europe-west1.run.app';
 
+export const DEFAULT_HOST_ORIGIN = 'https://mashayekhkarian.ir';
+
+const HOST_ONLY_ORIGIN_KEY = 'shajareh_host_only_origin_v1';
+const PWABUILDER_SITE_URL_KEY = 'shajareh_pwabuilder_site_url';
+
+function normalizeOrigin(raw?: string | null): string {
+  const cleaned = String(raw || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return '';
+  try {
+    const parsed = new URL(cleaned.startsWith('http') ? cleaned : `https://${cleaned}`);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
+
 export function isCapacitorNativeApp(): boolean {
   if (typeof window === 'undefined') return false;
   const cap = (window as unknown as {
@@ -25,6 +42,51 @@ export function isCapacitorNativeApp(): boolean {
     } catch {}
   }
   return window.location.protocol === 'capacitor:' || window.location.protocol === 'file:';
+}
+
+/**
+ * Returns the origin for the user's own Iranian PHP host (`api/cloud-relay.php`):
+ * - On Capacitor native Android APK: returns saved custom host or `https://mashayekhkarian.ir`
+ *   so requests run directly on the personal host instead of hitting Cloud Run / Firestore quota.
+ * - On web/PWA: returns '' (same-origin relative URL).
+ */
+export function resolvePhpHostOrigin(): string {
+  if (!isCapacitorNativeApp()) return '';
+  try {
+    const pinned = normalizeOrigin(window.localStorage.getItem(HOST_ONLY_ORIGIN_KEY));
+    if (pinned && pinned !== 'https://localhost' && pinned !== 'http://localhost') {
+      return pinned;
+    }
+    const savedSite = normalizeOrigin(window.localStorage.getItem(PWABUILDER_SITE_URL_KEY));
+    if (savedSite && savedSite !== 'https://localhost' && savedSite !== 'http://localhost') {
+      return savedSite;
+    }
+  } catch {}
+  return DEFAULT_HOST_ORIGIN;
+}
+
+export function buildPhpRelayApiUrl(
+  phpAction: string,
+  params?: Record<string, string | number | undefined | null>
+): string {
+  const origin = resolvePhpHostOrigin();
+  const sp = new URLSearchParams();
+  sp.set('action', phpAction);
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null && v !== '') {
+        sp.set(k, String(v));
+      }
+    }
+  }
+  sp.set('_t', String(Date.now()));
+  return `${origin}/api/cloud-relay.php?${sp.toString()}`;
+}
+
+export function resolvePhpRelayPath(relativePath: string): string {
+  const clean = relativePath.startsWith('/') ? relativePath : `/${relativePath}`;
+  const origin = resolvePhpHostOrigin();
+  return `${origin}${clean}`;
 }
 
 export function isTabletOrMobileDevice(): boolean {
@@ -53,9 +115,8 @@ export function resolveBackendApiUrl(path: string): string {
 let cachedPhpAuthFallbackMode = false;
 
 /**
- * Calls Node API path first (`/api/auth/...`, `/api/charity/auth/...`), and seamlessly
- * falls back to same-origin PHP MySQL backend (`/api/cloud-relay.php?action=...`)
- * when deployed on shared cPanel/LiteSpeed/Apache hosting.
+ * Calls the backend using Node API first on web preview or PHP MySQL backend
+ * directly on Capacitor Android / cPanel / LiteSpeed / Apache hosting.
  */
 export async function fetchBackendWithPhpFallback(
   nodePath: string,
@@ -79,6 +140,21 @@ export async function fetchBackendWithPhpFallback(
   };
 
   if (isCapacitorNativeApp()) {
+    // Prefer the user's own Iranian PHP host first to avoid Cloud Run/Firestore quota errors
+    try {
+      const phpRes = await tryUrl(buildPhpRelayApiUrl(phpAction));
+      const ct = String(phpRes.headers.get('content-type') || '').toLowerCase();
+      if (
+        phpRes.status !== 404 &&
+        phpRes.status !== 405 &&
+        !ct.includes('text/html') &&
+        (ct.includes('application/json') || phpRes.ok)
+      ) {
+        return phpRes;
+      }
+    } catch {
+      // Fallback to remote Node backend only if Iranian PHP host is unreachable
+    }
     return tryUrl(`${REMOTE_BACKEND_ORIGIN}${nodePath.startsWith('/') ? nodePath : `/${nodePath}`}`);
   }
 
@@ -105,6 +181,5 @@ export async function fetchBackendWithPhpFallback(
     }
   }
 
-  const phpUrl = `/api/cloud-relay.php?action=${encodeURIComponent(phpAction)}&_t=${Date.now()}`;
-  return tryUrl(phpUrl);
+  return tryUrl(buildPhpRelayApiUrl(phpAction));
 }

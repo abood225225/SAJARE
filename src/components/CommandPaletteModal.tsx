@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Trees,
@@ -19,6 +19,9 @@ import {
   BookOpen,
   User,
   CornerDownLeft,
+  ChevronLeft,
+  ChevronRight,
+  SlidersHorizontal,
   X,
   RotateCcw,
   Film,
@@ -114,23 +117,71 @@ interface CommandItem {
 
 function normalizeSearchText(value?: string | null): string {
   if (!value) return '';
-  return String(value)
-    .toLowerCase()
-    .replace(/[\u200c\u200d\u200e\u200f]/g, ' ')
-    .replace(/[يى]/g, 'ی')
-    .replace(/ك/g, 'ک')
-    .replace(/[أإآٱ]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/\s+/g, ' ')
-    .trim();
+  try {
+    return String(value)
+      .toLowerCase()
+      .replace(/[\u200c\u200d\u200e\u200f]/g, ' ')
+      .replace(/[يى]/g, 'ی')
+      .replace(/ك/g, 'ک')
+      .replace(/[أإآٱ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/\s+/g, ' ')
+      .trim();
+  } catch {
+    return '';
+  }
 }
 
-function truncateText(value: string, maxLen = 90): string {
+function safeTranslitEn(value?: string | null): string {
+  if (!value) return '';
+  try {
+    return transliterateFaToEn(String(value));
+  } catch {
+    return '';
+  }
+}
+
+function safeToArabic(value?: string | null): string {
+  if (!value) return '';
+  try {
+    return toArabicScriptName(String(value));
+  } catch {
+    return '';
+  }
+}
+
+function truncateText(value: string, maxLen = 88): string {
   const clean = value.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen).trim()}…`;
+}
+
+/** Highlights the first matching phrase in plain text without breaking RTL shaping. */
+function HighlightedText({ text, query }: { text: string; query: string }) {
+  const trimmed = query.trim();
+  if (!trimmed || trimmed.length < 2) {
+    return <>{text}</>;
+  }
+  const lowerText = text.toLowerCase();
+  const lowerQuery = trimmed.toLowerCase();
+  const idx = lowerText.indexOf(lowerQuery);
+  if (idx < 0) {
+    return <>{text}</>;
+  }
+  const before = text.slice(0, idx);
+  const match = text.slice(idx, idx + trimmed.length);
+  const after = text.slice(idx + trimmed.length);
+  return (
+    <>
+      {before}
+      <mark className="bg-[#1B4332]/12 dark:bg-emerald-400/20 text-[#1B4332] dark:text-emerald-200 rounded-[3px] px-0.5 font-semibold">
+        {match}
+      </mark>
+      {after}
+    </>
+  );
 }
 
 export default function CommandPaletteModal({
@@ -148,16 +199,27 @@ export default function CommandPaletteModal({
 }: CommandPaletteModalProps) {
   const { language, dir, isRtl, tr } = useLanguage();
   const isGenderUnlocked = useGenderPrivacyUnlocked();
-  const fmtDigits = (v: string | number) => formatLocalizedDigits(v, language);
+  const fmtDigits = useCallback(
+    (v: string | number) => formatLocalizedDigits(v, language),
+    [language]
+  );
 
   const [query, setQuery] = useState('');
   const [lastName, setLastName] = useState('');
   const [fatherName, setFatherName] = useState('');
   const [grandfatherName, setGrandfatherName] = useState('');
   const [notesQuery, setNotesQuery] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [selectedGroup, setSelectedGroup] = useState<CommandGroup | 'all'>('all');
   const [activeIndex, setActiveIndex] = useState(0);
 
-  // Live cross-section data (subscribed only while modal is open)
+  const deferredQuery = useDeferredValue(query);
+  const deferredLastName = useDeferredValue(lastName);
+  const deferredFatherName = useDeferredValue(fatherName);
+  const deferredGrandfatherName = useDeferredValue(grandfatherName);
+  const deferredNotesQuery = useDeferredValue(notesQuery);
+
+  // Live cross-section data (kept ready in background while modal is open)
   const [communityAds, setCommunityAds] = useState<CommunityAd[]>([]);
   const [charitySettings, setCharitySettings] = useState<CharityFundSettings | null>(null);
   const [charityMembers, setCharityMembers] = useState<CharityFundMember[]>([]);
@@ -166,21 +228,31 @@ export default function CommandPaletteModal({
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const keyboardNavRef = useRef(false);
 
+  // Reset cleanly on each open; skip autofocus on touch devices to avoid IME jump
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      setLastName('');
-      setFatherName('');
-      setGrandfatherName('');
-      setNotesQuery('');
-      setActiveIndex(0);
-      const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
+    if (!isOpen) return;
+    setQuery('');
+    setLastName('');
+    setFatherName('');
+    setGrandfatherName('');
+    setNotesQuery('');
+    setShowFilters(false);
+    setSelectedGroup('all');
+    setActiveIndex(0);
+
+    const isTouch =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        /Android|iPhone|iPad/i.test(navigator.userAgent || ''));
+    if (!isTouch) {
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 60);
       return () => window.clearTimeout(timer);
     }
   }, [isOpen]);
 
-  // Subscribe to other sections' data while the search palette is open
+  // Background subscriptions so every section stays searchable while modal is open
   useEffect(() => {
     if (!isOpen) return;
     const unsubs: Array<() => void> = [];
@@ -235,7 +307,9 @@ export default function CommandPaletteModal({
       for (const unsub of unsubs) {
         try {
           unsub();
-        } catch {}
+        } catch {
+          // Ignore unsubscribe failure
+        }
       }
     };
   }, [
@@ -246,10 +320,20 @@ export default function CommandPaletteModal({
     featuresVisibility.showReunionHub,
   ]);
 
-  const hasAdvancedFilter = Boolean(
-    lastName.trim() || fatherName.trim() || grandfatherName.trim() || notesQuery.trim()
+  const activeFilterCount =
+    (lastName.trim() ? 1 : 0) +
+    (fatherName.trim() ? 1 : 0) +
+    (grandfatherName.trim() ? 1 : 0) +
+    (notesQuery.trim() ? 1 : 0);
+
+  const hasAnySearchText = Boolean(query.trim() || activeFilterCount > 0);
+  const deferredSearchActive = Boolean(
+    deferredQuery.trim() ||
+      deferredLastName.trim() ||
+      deferredFatherName.trim() ||
+      deferredGrandfatherName.trim() ||
+      deferredNotesQuery.trim()
   );
-  const hasAnySearchText = Boolean(query.trim() || hasAdvancedFilter);
 
   const handleClearAll = () => {
     setQuery('');
@@ -257,6 +341,8 @@ export default function CommandPaletteModal({
     setFatherName('');
     setGrandfatherName('');
     setNotesQuery('');
+    setSelectedGroup('all');
+    setActiveIndex(0);
     inputRef.current?.focus();
   };
 
@@ -273,26 +359,27 @@ export default function CommandPaletteModal({
             m.firstName,
             m.firstNameEn,
             m.firstNameAr,
-            transliterateFaToEn(m.firstName),
-            toArabicScriptName(m.firstName),
+            safeTranslitEn(m.firstName),
+            safeToArabic(m.firstName),
             m.officialName,
-            transliterateFaToEn(m.officialName),
-            toArabicScriptName(m.officialName),
+            safeTranslitEn(m.officialName),
+            safeToArabic(m.officialName),
             m.nickname,
-            transliterateFaToEn(m.nickname),
-            toArabicScriptName(m.nickname),
+            safeTranslitEn(m.nickname),
+            safeToArabic(m.nickname),
           ]
         : [
             m.lastName,
             m.lastNameEn,
             m.lastNameAr,
-            transliterateFaToEn(m.lastName),
-            toArabicScriptName(m.lastName),
+            safeTranslitEn(m.lastName),
+            safeToArabic(m.lastName),
           ];
     return candidates.some((c) => Boolean(c && normalizeSearchText(c).includes(nq)));
   };
 
-  const actions = useMemo<CommandItem[]>(() => {
+  // All sections/tools stay indexed in the background and appear ONLY when matched by a search
+  const backgroundActions = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [];
     const push = (
       visible: boolean,
@@ -322,16 +409,16 @@ export default function CommandPaletteModal({
       'tree',
       tr('درختواره شجره‌نامه', 'شجرة العائلة', 'Family Tree'),
       tr('نمای تعاملی نسل‌ها و شاخه‌ها', 'عرض تفاعلي للأجيال والفروع', 'Interactive tree canvas'),
-      'tree lineage شجره درختواره نسب',
-      <Trees className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />
+      'tree lineage شجره درختواره نسب نسل',
+      <Trees className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />
     );
     push(
       featuresVisibility.showCommunityAds !== false,
       'ads',
       tr('تبلیغات شما', 'إعلاناتكم', 'Your Ads'),
-      tr('آگهی‌های تصویری، صوتی و ویدیویی اعضا و دیگران', 'إعلانات الأعضاء والمجتمع', 'Member & community photo, audio and video ads'),
+      tr('آگهی‌های تصویری، صوتی و ویدیویی اعضا', 'إعلانات الأعضاء والمجتمع', 'Member photo, audio & video ads'),
       'ads تبلیغات آگهی کسب و کار مغازه فروشگاه تبلیغ',
-      <Megaphone className="w-4 h-4 text-[#9A6B2F] dark:text-amber-400" />
+      <Megaphone className="w-[18px] h-[18px] text-[#9A6B2F] dark:text-amber-400" />
     );
     push(
       featuresVisibility.showCharityFund !== false,
@@ -339,7 +426,7 @@ export default function CommandPaletteModal({
       tr('صندوق خیریه و قرض‌الحسنه', 'صندوق الخيرية والقرض الحسن', 'Charity Fund'),
       tr('واریزی‌ها، تسهیلات و گزارش‌های مالی صندوق', 'المساهمات والقروض والتقارير المالية', 'Donations, loans & financial reports'),
       'charity fund خیریه قرض الحسنه صندوق کمک وام پویش',
-      <HandCoins className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />
+      <HandCoins className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />
     );
     push(
       featuresVisibility.showReportsTab !== false,
@@ -347,7 +434,7 @@ export default function CommandPaletteModal({
       tr('گزارش‌ها، آمار و گاه‌شمار', 'التقارير والإحصاءات', 'Reports & Statistics'),
       tr('نمودارهای جمعیت، طومار کهن و خط زمانی', 'الرسوم البيانية والطومار والخط الزمني', 'Charts, lineage scroll & timeline'),
       'reports stats timeline گزارش آمار گاه شمار نمودار طومار',
-      <BarChart2 className="w-4 h-4 text-stone-600 dark:text-slate-300" />
+      <BarChart2 className="w-[18px] h-[18px] text-stone-600 dark:text-slate-300" />
     );
     push(
       featuresVisibility.showReportsTab !== false && featuresVisibility.showDocumentsTab !== false,
@@ -355,7 +442,7 @@ export default function CommandPaletteModal({
       tr('آرشیو اسناد و مدارک', 'أرشيف الوثائق', 'Documents Archive'),
       tr('اسناد تاریخی، شناسنامه‌ها و تصاویر آرشیوی', 'الوثائق التاريخية والصور', 'Historical documents & certificates'),
       'documents archive اسناد مدارک آرشیو شناسنامه وقف نامه',
-      <FileText className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />
+      <FileText className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />
     );
     push(
       featuresVisibility.showKarianCemetery !== false,
@@ -363,7 +450,7 @@ export default function CommandPaletteModal({
       tr('آرامستان تاریخی کاریان', 'مقبرة كاريان التاريخية', 'Karian Cemetery'),
       tr('نقشه مزار بزرگان و موقعیت قبور', 'خريطة القبور ومواقعها', 'Historical grave map & epitaphs'),
       'cemetery grave آرامستان مزار قبر کاریان سنگ نبشته',
-      <Compass className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />
+      <Compass className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />
     );
     push(
       featuresVisibility.showShafiiInheritance !== false,
@@ -371,7 +458,7 @@ export default function CommandPaletteModal({
       tr('محاسبه ارث شرعی (شافعی)', 'الميراث الشرعي (شافعي)', 'Inheritance Calculator (Shafi’i)'),
       tr('تقسیم سهم‌الارث وراث طبق فقه شافعی', 'حساب حصص الورثة وفق الفقه الشافعي', 'Islamic inheritance shares'),
       'inheritance ارث شافعی میراث سهم وراث',
-      <Scale className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />
+      <Scale className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />
     );
     push(
       featuresVisibility.showReunionHub !== false,
@@ -379,7 +466,7 @@ export default function CommandPaletteModal({
       tr('همایش و گردهمایی خاندان', 'الملتقى العائلي', 'Family Reunion'),
       tr('ثبت‌نام و برنامه‌ریزی دیدارهای خانوادگی', 'التسجيل وبرنامج الملتقى', 'Event registration & roster'),
       'reunion event همایش گردهمایی ثبت نام دورهمی',
-      <CalendarHeart className="w-4 h-4 text-[#9A6B2F] dark:text-amber-400" />
+      <CalendarHeart className="w-[18px] h-[18px] text-[#9A6B2F] dark:text-amber-400" />
     );
     push(
       featuresVisibility.showQuranGathering !== false,
@@ -387,7 +474,7 @@ export default function CommandPaletteModal({
       tr('محفل انس با قرآن', 'محفل القرآن', 'Quran Gathering'),
       tr('برنامه ختم قرآن و تقسیم جزء‌ها', 'ختم القرآن وتوزيع الأجزاء', 'Quran reading circles & volunteers'),
       'quran قرآن ختم جزء محفل تلاوت',
-      <BookOpen className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />
+      <BookOpen className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />
     );
     push(
       featuresVisibility.showFacialResemblance !== false,
@@ -395,7 +482,7 @@ export default function CommandPaletteModal({
       tr('سنجش شباهت چهره', 'قياس تشابه الوجوه', 'Facial Resemblance'),
       tr('مقایسه تصاویر چهره میان نسل‌ها', 'مقارنة صور الأعضاء', 'Compare portraits across generations'),
       'face resemblance شباهت چهره عکس',
-      <Camera className="w-4 h-4 text-stone-600 dark:text-slate-300" />
+      <Camera className="w-[18px] h-[18px] text-stone-600 dark:text-slate-300" />
     );
     push(
       featuresVisibility.showPhotoRestoration !== false,
@@ -403,29 +490,13 @@ export default function CommandPaletteModal({
       tr('احیا و رنگی‌سازی عکس قدیمی', 'ترميم وتلوين الصور', 'Photo Restoration'),
       tr('بهبود کیفیت و وضوح عکس‌های تاریخی', 'تحسين جودة الصور القديمة', 'Enhance & colorize vintage portraits'),
       'restore photo احیا رنگی سازی عکس قدیمی',
-      <Wand2 className="w-4 h-4 text-[#9A6B2F] dark:text-amber-400" />
+      <Wand2 className="w-[18px] h-[18px] text-[#9A6B2F] dark:text-amber-400" />
     );
     return items;
   }, [featuresVisibility, onExecuteAction, onClose, tr]);
 
   const groupedResults = useMemo<Record<CommandGroup, CommandItem[]>>(() => {
-    const q = normalizeSearchText(query);
-    const qLastName = normalizeSearchText(lastName);
-    const qFather = normalizeSearchText(fatherName);
-    const qGrandfather = normalizeSearchText(grandfatherName);
-    const qNotes = normalizeSearchText(notesQuery);
-    const advActive = Boolean(qLastName || qFather || qGrandfather || qNotes);
-    const searchActive = Boolean(q || advActive);
-
-    // Terms used for cross-section matching (all non-empty terms must appear)
-    const sectionTerms = [q, qLastName, qFather, qNotes].filter(Boolean);
-    const matchesSection = (...fields: Array<string | undefined | null>): boolean => {
-      if (sectionTerms.length === 0) return false;
-      const hay = normalizeSearchText(fields.filter(Boolean).join(' '));
-      return sectionTerms.every((term) => hay.includes(term));
-    };
-
-    const result: Record<CommandGroup, CommandItem[]> = {
+    const empty: Record<CommandGroup, CommandItem[]> = {
       members: [],
       ads: [],
       documents: [],
@@ -437,19 +508,30 @@ export default function CommandPaletteModal({
       actions: [],
     };
 
-    // 1. Static Sections & Tools
-    result.actions = actions.filter((item) => {
-      if (!searchActive) return true;
-      return matchesSection(item.title, item.subtitle, item.keywords);
-    });
+    const q = normalizeSearchText(deferredQuery);
+    const qLastName = normalizeSearchText(deferredLastName);
+    const qFather = normalizeSearchText(deferredFatherName);
+    const qGrandfather = normalizeSearchText(deferredGrandfatherName);
+    const qNotes = normalizeSearchText(deferredNotesQuery);
+    const advActive = Boolean(qLastName || qFather || qGrandfather || qNotes);
+    const searchActive = Boolean(q || advActive);
 
+    // Crucial: keep background sections/tools hidden until a search is actually performed
     if (!searchActive) {
-      return result;
+      return empty;
     }
 
+    const sectionTerms = [q, qLastName, qFather, qNotes].filter(Boolean);
+    const matchesSection = (...fields: Array<string | undefined | null>): boolean => {
+      if (sectionTerms.length === 0) return false;
+      const hay = normalizeSearchText(fields.filter(Boolean).join(' '));
+      return sectionTerms.every((term) => hay.includes(term));
+    };
+
+    const result: Record<CommandGroup, CommandItem[]> = { ...empty };
     const allMembers = Object.values(members);
 
-    // 2. Family Tree Members
+    // 1. Family Tree Members
     for (const m of allMembers) {
       if (!m || !m.id) continue;
       if (isFemaleMemberLocked(m, members, isGenderUnlocked)) continue;
@@ -486,8 +568,8 @@ export default function CommandPaletteModal({
               m.bio,
               fullName,
               fatherFirst,
-              transliterateFaToEn(m.firstName),
-              toArabicScriptName(m.firstName),
+              safeTranslitEn(m.firstName),
+              safeToArabic(m.firstName),
             ]
               .filter(Boolean)
               .join(' ')
@@ -505,7 +587,7 @@ export default function CommandPaletteModal({
       let noteSnippet = '';
       if (qNotes) {
         try {
-          const noteMatch = memberMatchesNotesOrBio(m, notesQuery.trim().toLowerCase(), language);
+          const noteMatch = memberMatchesNotesOrBio(m, deferredNotesQuery.trim().toLowerCase(), language);
           if (!noteMatch || !noteMatch.matched) continue;
           noteSnippet = noteMatch.snippet || '';
         } catch {
@@ -530,16 +612,16 @@ export default function CommandPaletteModal({
         title: fullName,
         subtitle: subParts.join(' · '),
         keywords: fullName,
-        icon: <User className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+        icon: <User className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
         onRun: () => {
           onSelectMember(m.id);
           onClose();
         },
       });
-      if (result.members.length >= (advActive ? 25 : 12)) break;
+      if (result.members.length >= (advActive ? 25 : 15)) break;
     }
 
-    // 3. Community Ads ("تبلیغات شما")
+    // 2. Community Ads
     if (featuresVisibility.showCommunityAds !== false && communityAds.length > 0) {
       for (const ad of communityAds) {
         if (!ad || !ad.id) continue;
@@ -567,15 +649,15 @@ export default function CommandPaletteModal({
             ad.mediaType === 'video'
               ? tr('ویدیویی', 'فيديو', 'Video')
               : ad.mediaType === 'audio'
-              ? tr('صوتی', 'صوتي', 'Audio')
-              : tr('تصویری', 'صورة', 'Image');
+                ? tr('صوتی', 'صوتي', 'Audio')
+                : tr('تصویری', 'صورة', 'Image');
           const subParts = [
             ad.advertiserName,
             ad.category,
             ad.city,
             mediaLabel,
             ad.status !== 'active' ? tr('غیرفعال/پیش‌نویس', 'مسودة', ad.status) : '',
-            ad.description ? truncateText(ad.description, 55) : '',
+            ad.description ? truncateText(ad.description, 52) : '',
           ].filter(Boolean);
 
           result.ads.push({
@@ -584,7 +666,7 @@ export default function CommandPaletteModal({
             title: ad.title || ad.advertiserName || tr('آگهی', 'إعلان', 'Ad'),
             subtitle: subParts.join(' · '),
             keywords: ad.title,
-            icon: <Megaphone className="w-4 h-4 text-[#9A6B2F] dark:text-amber-400" />,
+            icon: <Megaphone className="w-[18px] h-[18px] text-[#9A6B2F] dark:text-amber-400" />,
             onRun: () => {
               if (onOpenAd) {
                 onOpenAd(ad.id);
@@ -599,7 +681,7 @@ export default function CommandPaletteModal({
       }
     }
 
-    // 4. Documents Archive (search inside member documents)
+    // 3. Documents Archive
     if (featuresVisibility.showReportsTab !== false && featuresVisibility.showDocumentsTab !== false) {
       for (const m of allMembers) {
         if (!m || !m.id || !Array.isArray(m.documents) || m.documents.length === 0) continue;
@@ -614,11 +696,15 @@ export default function CommandPaletteModal({
               key: `doc_${m.id}_${doc.id || doc.title}`,
               group: 'documents',
               title: doc.title || tr('سند', 'وثيقة', 'Document'),
-              subtitle: [ownerName, doc.uploadDate ? fmtDigits(doc.uploadDate) : '', doc.notes ? truncateText(doc.notes, 45) : '']
+              subtitle: [
+                ownerName,
+                doc.uploadDate ? fmtDigits(doc.uploadDate) : '',
+                doc.notes ? truncateText(doc.notes, 45) : '',
+              ]
                 .filter(Boolean)
                 .join(' · '),
               keywords: doc.title,
-              icon: <FileText className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+              icon: <FileText className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
               onRun: () => {
                 onSelectMember(m.id);
                 onClose();
@@ -631,7 +717,7 @@ export default function CommandPaletteModal({
       }
     }
 
-    // 5. Karian Cemetery Graves
+    // 4. Karian Cemetery Graves
     if (featuresVisibility.showKarianCemetery !== false) {
       for (const m of allMembers) {
         if (!m || !m.id || !m.isDeceased) continue;
@@ -653,7 +739,7 @@ export default function CommandPaletteModal({
           result.cemetery.push({
             key: `cem_${m.id}`,
             group: 'cemetery',
-            title: `${ownerName}`,
+            title: ownerName,
             subtitle: [
               m.burialPlace || tr('آرامستان تاریخی کاریان', 'مقبرة كاريان', 'Karian Cemetery'),
               m.cemeteryPlot ? `${tr('قطعه', 'قسم', 'Plot')} ${fmtDigits(m.cemeteryPlot)}` : '',
@@ -662,7 +748,7 @@ export default function CommandPaletteModal({
               .filter(Boolean)
               .join(' · '),
             keywords: ownerName,
-            icon: <Compass className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+            icon: <Compass className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
             onRun: () => {
               if (onOpenCemeteryMember) {
                 onOpenCemeteryMember(m.id);
@@ -677,7 +763,7 @@ export default function CommandPaletteModal({
       }
     }
 
-    // 6. Voice & Video Memories
+    // 5. Voice & Video Memories
     for (const m of allMembers) {
       if (!m || !m.id) continue;
       if (isFemaleMemberLocked(m, members, isGenderUnlocked)) continue;
@@ -691,11 +777,16 @@ export default function CommandPaletteModal({
               key: `vid_${m.id}_${vid.id || vid.title}`,
               group: 'memories',
               title: vid.title || tr('ویدیو', 'فيديو', 'Video'),
-              subtitle: [tr('ویدیو', 'فيديو', 'Video'), ownerName, vid.recordedDate ? fmtDigits(vid.recordedDate) : '', vid.description ? truncateText(vid.description, 45) : '']
+              subtitle: [
+                tr('ویدیو', 'فيديو', 'Video'),
+                ownerName,
+                vid.recordedDate ? fmtDigits(vid.recordedDate) : '',
+                vid.description ? truncateText(vid.description, 45) : '',
+              ]
                 .filter(Boolean)
                 .join(' · '),
               keywords: vid.title,
-              icon: <Film className="w-4 h-4 text-[#9A6B2F] dark:text-amber-400" />,
+              icon: <Film className="w-[18px] h-[18px] text-[#9A6B2F] dark:text-amber-400" />,
               onRun: () => {
                 onSelectMember(m.id);
                 onClose();
@@ -714,11 +805,16 @@ export default function CommandPaletteModal({
               key: `aud_${m.id}_${aud.id || aud.title}`,
               group: 'memories',
               title: aud.title || tr('فایل صوتی', 'ملف صوتي', 'Audio'),
-              subtitle: [tr('صوتی', 'صوتي', 'Audio'), ownerName, aud.recordedDate ? fmtDigits(aud.recordedDate) : '', aud.description ? truncateText(aud.description, 45) : '']
+              subtitle: [
+                tr('صوتی', 'صوتي', 'Audio'),
+                ownerName,
+                aud.recordedDate ? fmtDigits(aud.recordedDate) : '',
+                aud.description ? truncateText(aud.description, 45) : '',
+              ]
                 .filter(Boolean)
                 .join(' · '),
               keywords: aud.title,
-              icon: <Music className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+              icon: <Music className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
               onRun: () => {
                 onSelectMember(m.id);
                 onClose();
@@ -731,7 +827,7 @@ export default function CommandPaletteModal({
       if (result.memories.length >= 8) break;
     }
 
-    // 7. Charity Fund (public settings/campaigns + admin-only charity members)
+    // 6. Charity Fund
     if (featuresVisibility.showCharityFund !== false && charitySettings) {
       const campaigns = Array.isArray(charitySettings.campaigns) ? charitySettings.campaigns : [];
       for (const camp of campaigns) {
@@ -743,13 +839,15 @@ export default function CommandPaletteModal({
             title: camp.title,
             subtitle: [
               tr('پویش خیریه', 'حملة خيرية', 'Charity Campaign'),
-              camp.status === 'completed' ? tr('تکمیل‌شده', 'مكتملة', 'Completed') : tr('فعال', 'نشطة', 'Active'),
+              camp.status === 'completed'
+                ? tr('تکمیل‌شده', 'مكتملة', 'Completed')
+                : tr('فعال', 'نشطة', 'Active'),
               camp.description ? truncateText(camp.description, 50) : '',
             ]
               .filter(Boolean)
               .join(' · '),
             keywords: camp.title,
-            icon: <HandCoins className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+            icon: <HandCoins className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
             onRun: () => {
               onExecuteAction('charity');
               onClose();
@@ -773,9 +871,9 @@ export default function CommandPaletteModal({
           key: 'charity_overview',
           group: 'charity',
           title: charitySettings.fundName || tr('صندوق خیریه و قرض‌الحسنه', 'صندوق الخيرية', 'Charity Fund'),
-          subtitle: truncateText(charitySettings.announcementText || charitySettings.description || '', 75),
+          subtitle: truncateText(charitySettings.announcementText || charitySettings.description || '', 72),
           keywords: charitySettings.fundName,
-          icon: <HandCoins className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+          icon: <HandCoins className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
           onRun: () => {
             onExecuteAction('charity');
             onClose();
@@ -791,11 +889,14 @@ export default function CommandPaletteModal({
               key: `charity_mem_${cm.id}`,
               group: 'charity',
               title: cm.fullName,
-              subtitle: [tr('عضو صندوق خیریه', 'عضو الصندوق', 'Charity Member'), cm.notes ? truncateText(cm.notes, 45) : '']
+              subtitle: [
+                tr('عضو صندوق خیریه', 'عضو الصندوق', 'Charity Member'),
+                cm.notes ? truncateText(cm.notes, 45) : '',
+              ]
                 .filter(Boolean)
                 .join(' · '),
               keywords: cm.fullName,
-              icon: <HandCoins className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+              icon: <HandCoins className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
               onRun: () => {
                 onExecuteAction('charity');
                 onClose();
@@ -807,7 +908,7 @@ export default function CommandPaletteModal({
       }
     }
 
-    // 8. Family Reunion (public event info + approved attendees; no phone leaked)
+    // 7. Family Reunion
     if (featuresVisibility.showReunionHub !== false) {
       if (
         reunionSettings &&
@@ -827,7 +928,7 @@ export default function CommandPaletteModal({
           title: reunionSettings.title || tr('گردهمایی خاندان', 'الملتقى العائلي', 'Family Reunion'),
           subtitle: [reunionSettings.dateStr, reunionSettings.location].filter(Boolean).join(' · '),
           keywords: reunionSettings.title,
-          icon: <CalendarHeart className="w-4 h-4 text-[#9A6B2F] dark:text-amber-400" />,
+          icon: <CalendarHeart className="w-[18px] h-[18px] text-[#9A6B2F] dark:text-amber-400" />,
           onRun: () => {
             onExecuteAction('reunion');
             onClose();
@@ -851,7 +952,7 @@ export default function CommandPaletteModal({
               .filter(Boolean)
               .join(' · '),
             keywords: att.name,
-            icon: <CalendarHeart className="w-4 h-4 text-[#9A6B2F] dark:text-amber-400" />,
+            icon: <CalendarHeart className="w-[18px] h-[18px] text-[#9A6B2F] dark:text-amber-400" />,
             onRun: () => {
               onExecuteAction('reunion');
               onClose();
@@ -862,7 +963,7 @@ export default function CommandPaletteModal({
       }
     }
 
-    // 9. Quran Gathering (active session + archived reports)
+    // 8. Quran Gathering
     if (featuresVisibility.showQuranGathering !== false) {
       if (
         quranSession &&
@@ -890,7 +991,7 @@ export default function CommandPaletteModal({
             .filter(Boolean)
             .join(' · '),
           keywords: quranSession.title,
-          icon: <BookOpen className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+          icon: <BookOpen className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
           onRun: () => {
             onExecuteAction('quran');
             onClose();
@@ -926,7 +1027,7 @@ export default function CommandPaletteModal({
               .filter(Boolean)
               .join(' · '),
             keywords: rep.hostName,
-            icon: <BookOpen className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />,
+            icon: <BookOpen className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />,
             onRun: () => {
               onExecuteAction('quran');
               onClose();
@@ -937,14 +1038,19 @@ export default function CommandPaletteModal({
       }
     }
 
+    // 9. Background Sections & Tools (matched ONLY when user searches)
+    result.actions = backgroundActions.filter((item) =>
+      matchesSection(item.title, item.subtitle, item.keywords)
+    );
+
     return result;
   }, [
-    query,
-    lastName,
-    fatherName,
-    grandfatherName,
-    notesQuery,
-    actions,
+    deferredQuery,
+    deferredLastName,
+    deferredFatherName,
+    deferredGrandfatherName,
+    deferredNotesQuery,
+    backgroundActions,
     members,
     communityAds,
     charitySettings,
@@ -957,6 +1063,7 @@ export default function CommandPaletteModal({
     isAuthenticated,
     isGenderUnlocked,
     language,
+    fmtDigits,
     tr,
     onSelectMember,
     onOpenAd,
@@ -965,25 +1072,90 @@ export default function CommandPaletteModal({
     onClose,
   ]);
 
-  const groupOrder: Array<{ id: CommandGroup; label: string }> = [
-    { id: 'members', label: tr('اعضای شجره‌نامه', 'أعضاء شجرة العائلة', 'Family Members') },
-    { id: 'ads', label: tr('تبلیغات شما', 'إعلاناتكم', 'Community Ads') },
-    { id: 'documents', label: tr('آرشیو اسناد و مدارک', 'أرشيف الوثائق', 'Documents Archive') },
-    { id: 'cemetery', label: tr('آرامستان تاریخی کاریان', 'مقبرة كاريان', 'Karian Cemetery') },
-    { id: 'memories', label: tr('خاطرات صوتی و ویدیویی', 'الذكريات الصوتية والمرئية', 'Voice & Video Memories') },
-    { id: 'charity', label: tr('صندوق خیریه و قرض‌الحسنه', 'صندوق الخيرية', 'Charity Fund') },
-    { id: 'reunion', label: tr('همایش و گردهمایی', 'الملتقى العائلي', 'Family Reunion') },
-    { id: 'quran', label: tr('محفل انس با قرآن', 'محفل القرآن', 'Quran Gathering') },
-    { id: 'actions', label: tr('بخش‌ها و امکانات سریع', 'الأقسام والأدوات السريعة', 'Sections & Tools') },
-  ];
+  const groupOrder = useMemo<Array<{ id: CommandGroup; label: string; shortLabel: string }>>(
+    () => [
+      {
+        id: 'members',
+        label: tr('اعضای شجره‌نامه', 'أعضاء شجرة العائلة', 'Family Members'),
+        shortLabel: tr('اعضا', 'الأعضاء', 'Members'),
+      },
+      {
+        id: 'ads',
+        label: tr('تبلیغات شما', 'إعلاناتكم', 'Community Ads'),
+        shortLabel: tr('تبلیغات', 'الإعلانات', 'Ads'),
+      },
+      {
+        id: 'documents',
+        label: tr('آرشیو اسناد و مدارک', 'أرشيف الوثائق', 'Documents Archive'),
+        shortLabel: tr('اسناد', 'الوثائق', 'Docs'),
+      },
+      {
+        id: 'cemetery',
+        label: tr('آرامستان تاریخی کاریان', 'مقبرة كاريان', 'Karian Cemetery'),
+        shortLabel: tr('آرامستان', 'المقبرة', 'Cemetery'),
+      },
+      {
+        id: 'memories',
+        label: tr('خاطرات صوتی و ویدیویی', 'الذكريات الصوتية والمرئية', 'Voice & Video Memories'),
+        shortLabel: tr('خاطرات', 'الذكريات', 'Memories'),
+      },
+      {
+        id: 'charity',
+        label: tr('صندوق خیریه و قرض‌الحسنه', 'صندوق الخيرية', 'Charity Fund'),
+        shortLabel: tr('خیریه', 'الخيرية', 'Charity'),
+      },
+      {
+        id: 'reunion',
+        label: tr('همایش و گردهمایی', 'الملتقى العائلي', 'Family Reunion'),
+        shortLabel: tr('همایش', 'الملتقى', 'Reunion'),
+      },
+      {
+        id: 'quran',
+        label: tr('محفل انس با قرآن', 'محفل القرآن', 'Quran Gathering'),
+        shortLabel: tr('قرآن', 'القرآن', 'Quran'),
+      },
+      {
+        id: 'actions',
+        label: tr('بخش‌ها و ابزارها', 'الأقسام والأدوات', 'Sections & Tools'),
+        shortLabel: tr('بخش‌ها', 'الأقسام', 'Sections'),
+      },
+    ],
+    [tr]
+  );
+
+  const nonEmptyGroups = useMemo(
+    () => groupOrder.filter((g) => groupedResults[g.id].length > 0),
+    [groupOrder, groupedResults]
+  );
+
+  // Reset active category filter if it becomes empty for the current query
+  useEffect(() => {
+    if (selectedGroup !== 'all' && groupedResults[selectedGroup].length === 0) {
+      setSelectedGroup('all');
+    }
+  }, [selectedGroup, groupedResults]);
+
+  const visibleGroups = useMemo(
+    () =>
+      selectedGroup === 'all'
+        ? nonEmptyGroups
+        : nonEmptyGroups.filter((g) => g.id === selectedGroup),
+    [nonEmptyGroups, selectedGroup]
+  );
 
   const orderedItems = useMemo<CommandItem[]>(() => {
-    return groupOrder.flatMap((g) => groupedResults[g.id]);
-  }, [groupedResults]);
+    return visibleGroups.flatMap((g) => groupedResults[g.id]);
+  }, [visibleGroups, groupedResults]);
+
+  const totalMatchesCount = useMemo(
+    () => nonEmptyGroups.reduce((sum, g) => sum + groupedResults[g.id].length, 0),
+    [nonEmptyGroups, groupedResults]
+  );
 
   useEffect(() => {
+    keyboardNavRef.current = false;
     setActiveIndex(0);
-  }, [query, lastName, fatherName, grandfatherName, notesQuery]);
+  }, [deferredQuery, deferredLastName, deferredFatherName, deferredGrandfatherName, deferredNotesQuery, selectedGroup]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -991,12 +1163,14 @@ export default function CommandPaletteModal({
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
-      } else if (e.key === 'ArrowDown') {
+      } else if (e.key === 'ArrowDown' && orderedItems.length > 0) {
         e.preventDefault();
-        setActiveIndex((prev) => (orderedItems.length ? (prev + 1) % orderedItems.length : 0));
-      } else if (e.key === 'ArrowUp') {
+        keyboardNavRef.current = true;
+        setActiveIndex((prev) => (prev + 1) % orderedItems.length);
+      } else if (e.key === 'ArrowUp' && orderedItems.length > 0) {
         e.preventDefault();
-        setActiveIndex((prev) => (orderedItems.length ? (prev - 1 + orderedItems.length) % orderedItems.length : 0));
+        keyboardNavRef.current = true;
+        setActiveIndex((prev) => (prev - 1 + orderedItems.length) % orderedItems.length);
       } else if (e.key === 'Enter' && orderedItems[activeIndex]) {
         e.preventDefault();
         orderedItems[activeIndex].onRun();
@@ -1007,6 +1181,7 @@ export default function CommandPaletteModal({
   }, [isOpen, orderedItems, activeIndex, onClose]);
 
   useEffect(() => {
+    if (!keyboardNavRef.current) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${activeIndex}"]`);
     el?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
@@ -1014,177 +1189,304 @@ export default function CommandPaletteModal({
   if (!isOpen) return null;
 
   let runningIndex = 0;
+  const DisclosureIcon = isRtl ? ChevronLeft : ChevronRight;
+  const highlightTerm = deferredQuery.trim() || deferredLastName.trim() || deferredFatherName.trim();
 
   return (
     <div
-      className="fixed inset-0 z-[10050] bg-black/45 backdrop-blur-sm flex items-start justify-center pt-[2vh] sm:pt-[5vh] px-2.5 sm:px-4 animate-in fade-in duration-150"
+      className="fixed inset-0 z-[10050] bg-slate-950/50 dark:bg-black/65 backdrop-blur-[6px] flex items-start justify-center pt-[4vh] sm:pt-[9vh] px-3 sm:px-6 animate-in fade-in duration-150"
       onClick={onClose}
       id="command-palette-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label={tr('جستجوی جامع و پیشرفته', 'البحث الشامل والمتقدم', 'Global & advanced search')}
+      aria-label={tr('جستجو', 'البحث', 'Search')}
     >
       <div
         dir={dir}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl glass-surface rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh] animate-in zoom-in-95 duration-150"
+        className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-stone-200/90 dark:border-slate-800 overflow-hidden flex flex-col max-h-[88dvh] animate-in zoom-in-95 duration-150"
         id="command-palette-dialog"
       >
-        {/* Top Unified Global + Advanced Search Header */}
-        <div className="shrink-0 bg-stone-50/75 dark:bg-slate-900/75 border-b border-stone-200/80 dark:border-slate-700/70">
-          <div className="flex items-center gap-2.5 px-3.5 sm:px-5 pt-3 pb-2.5">
-            <Search className="w-5 h-5 text-[#1B4332] dark:text-emerald-400 shrink-0" />
+        {/* Clean Search Header */}
+        <div className="shrink-0">
+          <div className="flex items-center gap-2 px-3 sm:px-4 h-[60px]">
+            <div className="w-9 h-9 rounded-xl bg-[#1B4332]/8 dark:bg-emerald-500/12 flex items-center justify-center shrink-0">
+              <Search className="w-[18px] h-[18px] text-[#1B4332] dark:text-emerald-400" />
+            </div>
+
             <input
               ref={inputRef}
               type="text"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              enterKeyHint="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={tr(
-                'جستجو در همه بخش‌ها (شجره، تبلیغات، اسناد، مزار، خیریه، قرآن...)',
-                'البحث في جميع الأقسام (الشجرة، الإعلانات، الوثائق، الخيرية...)',
-                'Search everywhere (tree, ads, docs, cemetery, charity, Quran...)'
-              )}
-              className="flex-1 bg-transparent text-sm sm:text-[15px] text-natural-dark dark:text-slate-100 placeholder:text-natural-sub focus:outline-none min-w-0 font-medium"
+              placeholder={tr('جستجو...', 'ابحث...', 'Search...')}
+              className="flex-1 bg-transparent text-[15px] sm:text-base text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none min-w-0 font-medium"
               id="command-palette-input"
             />
+
             <VoiceSearchButton size="sm" onSearchResult={(spokenText) => setQuery(spokenText)} />
+
+            <button
+              type="button"
+              onClick={() => setShowFilters((prev) => !prev)}
+              className={`min-w-[40px] min-h-[40px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40 ${
+                showFilters || activeFilterCount > 0
+                  ? 'bg-[#1B4332]/10 dark:bg-emerald-500/15 text-[#1B4332] dark:text-emerald-300'
+                  : 'text-slate-500 dark:text-slate-400 hover:bg-stone-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+              title={tr('فیلترهای پیشرفته', 'عوامل التصفية', 'Filters')}
+              aria-label={tr('فیلترهای پیشرفته', 'عوامل التصفية', 'Filters')}
+              aria-expanded={showFilters}
+            >
+              <SlidersHorizontal className="w-4 h-4 shrink-0" />
+              {activeFilterCount > 0 && (
+                <span className="tabular-nums text-[11px]">{fmtDigits(activeFilterCount)}</span>
+              )}
+            </button>
+
             {hasAnySearchText && (
               <button
                 type="button"
                 onClick={handleClearAll}
-                className="p-1.5 rounded-lg text-natural-sub hover:text-natural-dark hover:bg-stone-200/60 dark:hover:bg-slate-700/60 cursor-pointer shrink-0"
-                title={tr('پاک کردن همه فیلترها', 'مسح الكل', 'Clear all')}
-                aria-label={tr('پاک کردن همه فیلترها', 'مسح الكل', 'Clear all')}
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40"
+                title={tr('پاک کردن', 'مسح', 'Clear')}
+                aria-label={tr('پاک کردن', 'مسح', 'Clear')}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-4 h-4" />
               </button>
             )}
+
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-natural-sub hover:text-natural-dark hover:bg-stone-200/60 dark:hover:bg-slate-700/60 cursor-pointer shrink-0"
+              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1B4332]/40"
               aria-label={tr('بستن', 'إغلاق', 'Close')}
             >
-              <X className="w-4.5 h-4.5" />
+              <X className="w-[18px] h-[18px]" />
             </button>
           </div>
 
-          {/* Advanced Search Fields Panel */}
-          <div className="px-3.5 sm:px-5 pb-3 pt-1.5 grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <input
-              type="text"
-              value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-              placeholder={tr('نام خانوادگی', 'اسم العائلة', 'Last name')}
-              className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-stone-200/90 dark:border-slate-700 text-xs text-natural-dark dark:text-slate-100 placeholder:text-natural-sub focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
-              id="cmd-adv-lastname"
-            />
-            <input
-              type="text"
-              value={fatherName}
-              onChange={(e) => setFatherName(e.target.value)}
-              placeholder={tr('نام پدر', 'اسم الأب', 'Father name')}
-              className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-stone-200/90 dark:border-slate-700 text-xs text-natural-dark dark:text-slate-100 placeholder:text-natural-sub focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
-              id="cmd-adv-father"
-            />
-            <input
-              type="text"
-              value={grandfatherName}
-              onChange={(e) => setGrandfatherName(e.target.value)}
-              placeholder={tr('نام جد', 'اسم الجد', 'Grandfather')}
-              className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-stone-200/90 dark:border-slate-700 text-xs text-natural-dark dark:text-slate-100 placeholder:text-natural-sub focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
-              id="cmd-adv-grandfather"
-            />
-            <div className="relative">
-              <input
-                type="text"
-                value={notesQuery}
-                onChange={(e) => setNotesQuery(e.target.value)}
-                placeholder={tr('متن / یادداشت / موضوع', 'نص / ملاحظات / موضوع', 'Text / notes / topic')}
-                className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-stone-200/90 dark:border-slate-700 text-xs text-natural-dark dark:text-slate-100 placeholder:text-natural-sub focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
-                id="cmd-adv-notes"
-              />
+          {/* Collapsible Advanced Filters (hidden by default for an uncluttered search bar) */}
+          {showFilters && (
+            <div className="px-4 py-3 border-t border-stone-100 dark:border-slate-800/80 bg-stone-50/70 dark:bg-slate-950/40">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <input
+                  type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  placeholder={tr('نام خانوادگی', 'اسم العائلة', 'Last name')}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700/80 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
+                  id="cmd-adv-lastname"
+                />
+                <input
+                  type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={fatherName}
+                  onChange={(e) => setFatherName(e.target.value)}
+                  placeholder={tr('نام پدر', 'اسم الأب', 'Father name')}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700/80 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
+                  id="cmd-adv-father"
+                />
+                <input
+                  type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={grandfatherName}
+                  onChange={(e) => setGrandfatherName(e.target.value)}
+                  placeholder={tr('نام جد', 'اسم الجد', 'Grandfather')}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700/80 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
+                  id="cmd-adv-grandfather"
+                />
+                <input
+                  type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={notesQuery}
+                  onChange={(e) => setNotesQuery(e.target.value)}
+                  placeholder={tr('متن / موضوع', 'نص / موضوع', 'Text / topic')}
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700/80 text-xs sm:text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1B4332]/30"
+                  id="cmd-adv-notes"
+                />
+              </div>
             </div>
-          </div>
-        </div>
+          )}
 
-        {/* Scrollable Categorized Global Results */}
-        <div
-          ref={listRef}
-          className="flex-1 min-h-0 overflow-y-auto p-2 sm:p-2.5 space-y-3"
-          id="command-palette-results"
-        >
-          {orderedItems.length === 0 ? (
-            <div className="py-10 text-center space-y-1.5">
-              <p className="text-sm font-semibold text-natural-dark dark:text-slate-200">
-                {tr('نتیجه‌ای پیدا نشد', 'لم يتم العثور على نتائج', 'No matching results')}
-              </p>
-              <p className="text-xs text-natural-sub">
-                {tr(
-                  'عبارت دیگری از شجره‌نامه، تبلیغات، اسناد، آرامستان، خیریه، همایش یا محفل قرآن جستجو کنید.',
-                  'جرب البحث بعبارة أخرى في الشجرة أو الإعلانات أو الوثائق أو الأقسام الأخرى.',
-                  'Try another term across members, ads, documents, cemetery, charity, reunion, or Quran sessions.'
-                )}
-              </p>
+          {/* Category filter segmented tabs (shown ONLY when search matches 2+ categories) */}
+          {deferredSearchActive && nonEmptyGroups.length > 1 && (
+            <div className="px-4 py-2 border-t border-stone-100 dark:border-slate-800/80 overflow-x-auto no-scrollbar">
+              <div className="inline-flex items-center gap-1 p-1 bg-stone-100/90 dark:bg-slate-800/80 rounded-xl min-w-max">
+                <button
+                  type="button"
+                  onClick={() => setSelectedGroup('all')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    selectedGroup === 'all'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tr('همه', 'الكل', 'All')}{' '}
+                  <span className="tabular-nums opacity-70">{fmtDigits(totalMatchesCount)}</span>
+                </button>
+                {nonEmptyGroups.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => setSelectedGroup(g.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      selectedGroup === g.id
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {g.shortLabel}{' '}
+                    <span className="tabular-nums opacity-70">
+                      {fmtDigits(groupedResults[g.id].length)}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
-          ) : (
-            groupOrder.map((group) => {
-              const items = groupedResults[group.id];
-              if (items.length === 0) return null;
-              return (
-                <div key={group.id}>
-                  <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold text-natural-sub">
-                    <span>{group.label}</span>
-                    <span className="tabular-nums">{fmtDigits(items.length)}</span>
-                  </div>
-                  <div className="space-y-0.5">
-                    {items.map((item) => {
-                      const idx = runningIndex++;
-                      const isActive = idx === activeIndex;
-                      return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          data-cmd-idx={idx}
-                          onMouseEnter={() => setActiveIndex(idx)}
-                          onClick={item.onRun}
-                          className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-2xl transition-colors cursor-pointer ${isRtl ? 'text-right' : 'text-left'} ${
-                            isActive
-                              ? 'bg-[#1B4332]/10 dark:bg-emerald-500/15 text-natural-dark dark:text-white'
-                              : 'hover:bg-stone-100/80 dark:hover:bg-slate-800/70 text-natural-text dark:text-slate-200'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="w-8 h-8 rounded-xl bg-stone-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
-                              {item.icon}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-[13.5px] font-bold truncate">{item.title}</div>
-                              {item.subtitle && (
-                                <div className="text-[11.5px] text-natural-sub truncate">{item.subtitle}</div>
-                              )}
-                            </div>
-                          </div>
-                          {isActive && <CornerDownLeft className="w-4 h-4 text-[#1B4332] dark:text-emerald-400 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })
           )}
         </div>
 
-        {/* Clean footer hint */}
-        <div className="hidden xl:flex items-center justify-between px-5 py-2.5 border-t border-stone-200/70 dark:border-slate-700/60 text-[11px] text-natural-sub shrink-0">
-          <div className="flex items-center gap-3">
-            <span>{tr('انتخاب: Enter', 'اختيار: Enter', 'Select: Enter')}</span>
-            <span aria-hidden="true">·</span>
-            <span>{tr('جابجایی: فلش بالا/پایین', 'تنقل: الأسهم', 'Navigate: ↑↓')}</span>
+        {/* Body: ultra-clean calm state when idle; results ONLY when searching */}
+        {!deferredSearchActive ? (
+          <div className="px-4 py-3 border-t border-stone-100 dark:border-slate-800/80 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <span className="truncate">
+              {tr(
+                'نام، فامیلی، یادداشت یا عنوان هر بخش را تایپ کنید.',
+                'اكتب الاسم أو الملاحظة أو عنوان أي قسم للبحث.',
+                'Type a name, note, or any section title to search.'
+              )}
+            </span>
+            <span className="hidden sm:inline shrink-0 text-[11px] text-slate-400 dark:text-slate-500">
+              Ctrl+K
+            </span>
           </div>
-          <span>{tr('میانبر بازکردن: Ctrl+K', 'الاختصار: Ctrl+K', 'Shortcut: Ctrl+K')}</span>
-        </div>
+        ) : (
+          <div
+            ref={listRef}
+            className="flex-1 min-h-0 overflow-y-auto border-t border-stone-100 dark:border-slate-800/80 py-2"
+            id="command-palette-results"
+          >
+            {orderedItems.length === 0 ? (
+              <div className="px-6 py-12 text-center space-y-3">
+                <div className="w-11 h-11 mx-auto rounded-2xl bg-stone-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500">
+                  <Search className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {tr('نتیجه‌ای یافت نشد', 'لم يتم العثور على نتائج', 'No results found')}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                    {tr(
+                      'عبارت دیگری امتحان کنید یا فیلترها را پاک کنید.',
+                      'جرّب عبارة أخرى أو امسح عوامل التصفية.',
+                      'Try another term or clear active filters.'
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200/80 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{tr('پاک کردن جستجو', 'مسح البحث', 'Clear search')}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {visibleGroups.map((group) => {
+                  const items = groupedResults[group.id];
+                  if (items.length === 0) return null;
+                  return (
+                    <section key={group.id} aria-label={group.label}>
+                      <div className="px-4 py-1.5 flex items-center gap-2 text-[11.5px] font-semibold text-slate-500 dark:text-slate-400">
+                        <span>{group.label}</span>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                          ·
+                        </span>
+                        <span className="tabular-nums">{fmtDigits(items.length)}</span>
+                      </div>
+                      <div className="divide-y divide-stone-100 dark:divide-slate-800/70">
+                        {items.map((item) => {
+                          const idx = runningIndex++;
+                          const isActive = idx === activeIndex;
+                          return (
+                            <button
+                              key={item.key}
+                              type="button"
+                              data-cmd-idx={idx}
+                              onMouseEnter={() => setActiveIndex(idx)}
+                              onClick={item.onRun}
+                              className={`w-full min-h-[58px] flex items-center justify-between gap-3 px-4 py-2.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1B4332]/40 ${
+                                isRtl ? 'text-right' : 'text-left'
+                              } ${
+                                isActive
+                                  ? 'bg-[#1B4332]/[0.07] dark:bg-emerald-500/12 text-slate-900 dark:text-white'
+                                  : 'hover:bg-stone-50 dark:hover:bg-slate-800/50 text-slate-800 dark:text-slate-100'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <span className="w-9 h-9 rounded-xl bg-stone-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                                  {item.icon}
+                                </span>
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="text-[14px] font-semibold truncate">
+                                    <HighlightedText text={item.title} query={highlightTerm} />
+                                  </div>
+                                  {item.subtitle && (
+                                    <div className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
+                                      {item.subtitle}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              <span className="shrink-0 text-slate-400 dark:text-slate-500">
+                                {isActive ? (
+                                  <CornerDownLeft className="w-4 h-4 text-[#1B4332] dark:text-emerald-400" />
+                                ) : (
+                                  <DisclosureIcon className="w-4 h-4" />
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Quiet desktop keyboard hints when results are visible */}
+        {deferredSearchActive && orderedItems.length > 0 && (
+          <div className="hidden sm:flex items-center justify-between px-4 py-2 border-t border-stone-100 dark:border-slate-800/80 text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+            <div className="flex items-center gap-2.5 tabular-nums">
+              <span>{tr('تعداد نتایج:', 'النتائج:', 'Results:')} {fmtDigits(orderedItems.length)}</span>
+              <span aria-hidden="true">·</span>
+              <span>{tr('انتخاب: Enter', 'اختيار: Enter', 'Enter to open')}</span>
+              <span aria-hidden="true">·</span>
+              <span>{tr('بستن: Esc', 'إغلاق: Esc', 'Esc to close')}</span>
+            </div>
+            <span>{tr('جابجایی با ↑ ↓', 'تنقل ↑ ↓', '↑ ↓ to navigate')}</span>
+          </div>
+        )}
       </div>
     </div>
   );

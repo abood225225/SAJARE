@@ -20,11 +20,13 @@ import androidx.core.app.NotificationCompat;
  * and opens IncomingCallActivity directly like a native phone call.
  */
 public final class IncomingCallNotificationHelper {
-    public static final String CHANNEL_INCOMING_CALL = "incoming_calls_channel_v1";
+    public static final String CHANNEL_INCOMING_CALL = "incoming_calls_channel_v2";
+    public static final String CHANNEL_CHAT_MESSAGE = "chat_messages_channel_v1";
     public static final String CHANNEL_MONITOR = "call_monitor_channel_v1";
 
     public static final int NOTIF_ID_INCOMING_CALL = 41001;
     public static final int NOTIF_ID_MONITOR = 41002;
+    public static final int NOTIF_ID_CHAT_MSG = 41003;
 
     public static final String ACTION_CALL_ENDED = "app.sediqi.familytree.CALL_ENDED";
     public static final String ACTION_DECLINE_CALL = "app.sediqi.familytree.DECLINE_CALL";
@@ -33,6 +35,8 @@ public final class IncomingCallNotificationHelper {
     public static final String EXTRA_CALLER_NAME = "extra_caller_name";
     public static final String EXTRA_CALL_KIND = "extra_call_kind";
     public static final String EXTRA_CALL_ACTION = "extra_call_action";
+    public static final String EXTRA_OPEN_CHAT = "extra_open_chat";
+    public static final String EXTRA_CHAT_ROOM_ID = "extra_chat_room_id";
 
     private IncomingCallNotificationHelper() {}
 
@@ -48,6 +52,7 @@ public final class IncomingCallNotificationHelper {
                     NotificationManager.IMPORTANCE_HIGH
             );
             callChannel.setDescription("نمایش تمام‌صفحه تماس ورودی شجره‌نامه حتی در حالت قفل گوشی");
+            callChannel.enableLights(true);
             callChannel.enableVibration(true);
             callChannel.setVibrationPattern(new long[]{0, 800, 400, 800, 400, 800});
             callChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
@@ -62,13 +67,35 @@ public final class IncomingCallNotificationHelper {
             nm.createNotificationChannel(callChannel);
         }
 
+        if (nm.getNotificationChannel(CHANNEL_CHAT_MESSAGE) == null) {
+            NotificationChannel msgChannel = new NotificationChannel(
+                    CHANNEL_CHAT_MESSAGE,
+                    "پیام‌های چت خانواده",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            msgChannel.setDescription("اعلان و صدای پیام‌های جدید در چت خانواده حتی در حالت بسته بودن برنامه");
+            msgChannel.enableLights(true);
+            msgChannel.enableVibration(true);
+            msgChannel.setVibrationPattern(new long[]{0, 260, 120, 260});
+            msgChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            msgChannel.setShowBadge(true);
+
+            Uri notifUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            AudioAttributes msgAttrs = new AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .build();
+            msgChannel.setSound(notifUri, msgAttrs);
+            nm.createNotificationChannel(msgChannel);
+        }
+
         if (nm.getNotificationChannel(CHANNEL_MONITOR) == null) {
             NotificationChannel monitorChannel = new NotificationChannel(
                     CHANNEL_MONITOR,
-                    "دریافت تماس‌های پس‌زمینه",
+                    "دریافت تماس‌ها و پیام‌های پس‌زمینه",
                     NotificationManager.IMPORTANCE_MIN
             );
-            monitorChannel.setDescription("فعال‌سازی دریافت تماس تمام‌صفحه هنگام بسته بودن برنامه");
+            monitorChannel.setDescription("فعال‌سازی دریافت پیام و تماس تمام‌صفحه هنگام بسته بودن برنامه");
             monitorChannel.setShowBadge(false);
             monitorChannel.setSound(null, null);
             monitorChannel.enableVibration(false);
@@ -156,7 +183,8 @@ public final class IncomingCallNotificationHelper {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setAutoCancel(false)
-                .setTimeoutAfter(45000)
+                .setTimeoutAfter(65000)
+                .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
                 .setSound(ringUri)
                 .setVibrate(new long[]{0, 800, 400, 800, 400, 800})
                 .setContentIntent(fsPi)
@@ -209,6 +237,77 @@ public final class IncomingCallNotificationHelper {
             endBroadcast.putExtra(EXTRA_CALL_ID, callId);
         }
         ctx.sendBroadcast(endBroadcast);
+    }
+
+    public static void showChatMessageNotification(
+            Context ctx,
+            String roomId,
+            String title,
+            String body,
+            int unreadCount
+    ) {
+        ensureChannels(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        Intent openIntent = new Intent(ctx, MainActivity.class);
+        openIntent.putExtra(EXTRA_OPEN_CHAT, true);
+        if (roomId != null && !roomId.isEmpty()) {
+            openIntent.putExtra(EXTRA_CHAT_ROOM_ID, roomId);
+        }
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_CLEAR_TOP | Intent.FLAG_SINGLE_TOP);
+
+        int reqCode = roomId != null && !roomId.isEmpty() ? (4200 + Math.abs(roomId.hashCode() % 500)) : 4190;
+        PendingIntent contentPi = PendingIntent.getActivity(
+                ctx,
+                reqCode,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | immutableFlag()
+        );
+
+        String safeTitle = (title == null || title.trim().isEmpty()) ? "پیام جدید در چت خانواده" : title.trim();
+        String safeBody = (body == null || body.trim().isEmpty()) ? "یک پیام جدید دریافت کردید" : body.trim();
+        Uri notifUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_CHAT_MESSAGE)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(safeTitle)
+                .setContentText(safeBody)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
+                .setSound(notifUri)
+                .setVibrate(new long[]{0, 260, 120, 260})
+                .setContentIntent(contentPi);
+
+        if (unreadCount > 0) {
+            builder.setNumber(unreadCount);
+        }
+
+        int notifId = (roomId != null && !roomId.isEmpty())
+                ? (NOTIF_ID_CHAT_MSG + Math.abs(roomId.hashCode() % 1000))
+                : NOTIF_ID_CHAT_MSG;
+        nm.notify(notifId, builder.build());
+    }
+
+    public static void cancelChatMessageNotifications(Context ctx) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                for (android.service.notification.StatusBarNotification sbn : nm.getActiveNotifications()) {
+                    int id = sbn.getId();
+                    if (id >= NOTIF_ID_CHAT_MSG && id < NOTIF_ID_CHAT_MSG + 1000) {
+                        nm.cancel(id);
+                    }
+                }
+            } else {
+                nm.cancel(NOTIF_ID_CHAT_MSG);
+            }
+        } catch (Exception ignored) {}
     }
 
     private static int immutableFlag() {

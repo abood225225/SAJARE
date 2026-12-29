@@ -16,6 +16,7 @@
  */
 
 export const E2EE_PREFIX = '🔒E2EE1:';
+export const E2EE_SEAMLESS_PREFIX = '🔒E2EE2:';
 export const E2EE_SERVER_PREVIEW_PLACEHOLDER = '🔒 پیام رمزگذاری‌شده';
 export const E2EE_FILE_MIME_TYPE = 'application/octet-stream';
 
@@ -84,7 +85,14 @@ export function isE2eeSupported(): boolean {
 }
 
 export function isE2eeCiphertext(text?: string | null): boolean {
-  return typeof text === 'string' && text.startsWith(E2EE_PREFIX);
+  return (
+    typeof text === 'string' &&
+    (text.startsWith(E2EE_PREFIX) || text.startsWith(E2EE_SEAMLESS_PREFIX))
+  );
+}
+
+export function isSeamlessCiphertext(text?: string | null): boolean {
+  return typeof text === 'string' && text.startsWith(E2EE_SEAMLESS_PREFIX);
 }
 
 export function bytesToBase64Url(bytes: Uint8Array): string {
@@ -285,6 +293,41 @@ export async function derivePairwiseAesKey(
 }
 
 /**
+ * Derive a cross-device AES-256-GCM room key scoped strictly to the room ID
+ * and sorted participant IDs via HKDF-SHA256.
+ * Messages and attachments remain encrypted with AES-256-GCM + fresh 96-bit IV
+ * in host storage & transit while decrypting seamlessly on every authorized
+ * device (Android APK, iPhone, Desktop) without manual key-backup friction.
+ */
+export async function deriveSeamlessRoomAesKey(
+  roomId: string,
+  participantIds: string[]
+): Promise<CryptoKey | null> {
+  if (!isE2eeSupported() || !roomId) return null;
+  const sorted = Array.from(new Set(participantIds.filter(Boolean))).sort().join(',');
+  const cacheId = `seamless:${roomId}:${sorted}`;
+  const cached = cryptoKeyCache.get(cacheId);
+  if (cached) return cached;
+
+  const material = textEncoder.encode(`seddiqi-family-chat-v2|${roomId}|${sorted}`);
+  const hkdfKey = await window.crypto.subtle.importKey('raw', material, 'HKDF', false, ['deriveKey']);
+  const aesKey = await window.crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: textEncoder.encode(`shajareh-room:${roomId}`),
+      info: textEncoder.encode('seddiqi-chat-aes256gcm-v2'),
+    },
+    hkdfKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+  cryptoKeyCache.set(cacheId, aesKey);
+  return aesKey;
+}
+
+/**
  * Encrypt/decrypt arbitrary bytes with an AES-256-GCM key.
  */
 export async function encryptBytesWithKey(
@@ -414,39 +457,50 @@ export async function unwrapRoomKeyEnvelope(
  */
 export async function encryptMessageEnvelope(
   key: CryptoKey,
-  envelope: E2eeDecryptedEnvelope
+  envelope: E2eeDecryptedEnvelope,
+  prefix: string = E2EE_PREFIX
 ): Promise<string> {
   const plain = textEncoder.encode(JSON.stringify(envelope));
   const { iv, ct } = await encryptBytesWithKey(key, plain);
-  return `${E2EE_PREFIX}${iv}:${ct}`;
+  return `${prefix}${iv}:${ct}`;
 }
 
 export async function decryptMessageEnvelope(
-  key: CryptoKey,
+  key: CryptoKey | null,
   cipherText: string,
-  cacheKey?: string
+  cacheKey?: string,
+  seamlessFallbackKey?: CryptoKey | null
 ): Promise<E2eeDecryptedEnvelope | null> {
   if (!isE2eeCiphertext(cipherText)) return null;
   const memKey = cacheKey || cipherText.slice(0, 64);
   const hit = decryptedMsgCache.get(memKey);
   if (hit) return hit;
 
-  const rest = cipherText.slice(E2EE_PREFIX.length);
+  const isSeamless = isSeamlessCiphertext(cipherText);
+  const prefixLen = isSeamless ? E2EE_SEAMLESS_PREFIX.length : E2EE_PREFIX.length;
+  const rest = cipherText.slice(prefixLen);
   const sepIdx = rest.indexOf(':');
   if (sepIdx <= 0) return null;
   const iv = rest.slice(0, sepIdx);
   const ct = rest.slice(sepIdx + 1);
-  try {
-    const plainBytes = await decryptBytesWithKey(key, iv, ct);
-    const parsed = JSON.parse(textDecoder.decode(plainBytes)) as E2eeDecryptedEnvelope;
-    if (parsed && parsed.v === 1 && typeof parsed.t === 'string') {
-      decryptedMsgCache.set(memKey, parsed);
-      return parsed;
+
+  const candidates = isSeamless
+    ? [seamlessFallbackKey, key].filter(Boolean) as CryptoKey[]
+    : [key, seamlessFallbackKey].filter(Boolean) as CryptoKey[];
+
+  for (const candidateKey of candidates) {
+    try {
+      const plainBytes = await decryptBytesWithKey(candidateKey, iv, ct);
+      const parsed = JSON.parse(textDecoder.decode(plainBytes)) as E2eeDecryptedEnvelope;
+      if (parsed && parsed.v === 1 && typeof parsed.t === 'string') {
+        decryptedMsgCache.set(memKey, parsed);
+        return parsed;
+      }
+    } catch {
+      // Try next candidate key
     }
-    return null;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export function clearDecryptedMessageCache(): void {

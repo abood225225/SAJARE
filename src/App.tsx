@@ -17,7 +17,7 @@ import {
 } from './utils/genderPrivacy';
 import { isSectionPasscodeRequired } from './utils/sectionSecurity';
 import { warmupAvatarCache } from './utils/imageOptimizer';
-import { isCapacitorNativeApp, isTabletOrMobileDevice, REMOTE_BACKEND_ORIGIN, resolveBackendApiUrl } from './utils/platformApi';
+import { isCapacitorNativeApp, isTabletOrMobileDevice, REMOTE_BACKEND_ORIGIN, resolveBackendApiUrl, resolvePhpRelayPath } from './utils/platformApi';
 import {
   AdminSubTab,
   AppMainTab,
@@ -168,6 +168,7 @@ import {
 import {
   parseChatTimestampMs,
   syncAppBadge,
+  getChatNotificationPrefs,
   triggerNewChatMessageNotification,
 } from './utils/chatNotifications';
 import {
@@ -176,7 +177,11 @@ import {
 } from './utils/webPushClient';
 import {
   clearNativeCallListener,
+  clearNativeChatNotifications,
   consumeNativePendingCallAction,
+  consumeNativePendingOpenChat,
+  getNativeCallPermissionStatus,
+  requestNativeCallPermissions,
   setNativeAppInForeground,
   syncNativeCallListener,
 } from './utils/nativeCallBridge';
@@ -402,6 +407,7 @@ async function fetchSameOriginVersionManifest(): Promise<{ version?: string; bui
   const hostFirst = !isCapacitorNativeApp() && isDedicatedHostMysqlActive();
   const candidates = isCapacitorNativeApp()
     ? [
+        resolvePhpRelayPath(`/api/cloud-relay.php?action=version&t=${Date.now()}`),
         `${REMOTE_BACKEND_ORIGIN}/api/app-version?t=${Date.now()}`,
         `${REMOTE_BACKEND_ORIGIN}/app-version.json?t=${Date.now()}`,
       ]
@@ -2434,6 +2440,11 @@ export default function App() {
         setPendingCallAction(pending);
       }
     });
+    void consumeNativePendingOpenChat().then((shouldOpen) => {
+      if (shouldOpen) {
+        setIsFamilyChatOpen(true);
+      }
+    });
     window.addEventListener('open-family-chat', handleOpenChatEvent);
     window.addEventListener('chat-active-room-changed', handleActiveRoomChanged);
     window.addEventListener('chat-room-read', handleRoomRead);
@@ -2456,31 +2467,65 @@ export default function App() {
     };
   }, []);
 
-  // Re-sync app icon badge and server Web Push subscription when notification preferences change
+  // Re-sync app icon badge, server Web Push, and native Android prefs when notification preferences change
   useEffect(() => {
     const handlePrefsChanged = () => {
       syncAppBadge(unreadChatCountRef.current, chatSession?.profile?.id);
       if (chatSession?.profile?.id) {
+        const prefs = getChatNotificationPrefs(chatSession.profile.id);
         void syncWebPushSubscription(chatSession.profile.id);
+        if (chatSession?.token) {
+          void syncNativeCallListener({
+            authToken: chatSession.token,
+            profileId: chatSession.profile.id,
+            enabled: true,
+            notificationsEnabled: prefs.enabled,
+            showPreview: prefs.showPreview,
+          });
+        }
       }
     };
     window.addEventListener('chat-notif-prefs-changed', handlePrefsChanged);
     return () => window.removeEventListener('chat-notif-prefs-changed', handlePrefsChanged);
-  }, [chatSession?.profile?.id]);
+  }, [chatSession?.profile?.id, chatSession?.token]);
 
-  // Keep server Web Push & native Android background call listener synced with chat session
+  // Clear native Android chat message notifications whenever the chat modal opens
+  useEffect(() => {
+    if (isFamilyChatOpen) {
+      void clearNativeChatNotifications();
+    }
+  }, [isFamilyChatOpen]);
+
+  // Keep server Web Push & native Android background call/message listener synced with chat session
   const prevPushProfileIdRef = useRef<string | null>(null);
+  const didAutoPromptNativeNotifRef = useRef(false);
   useEffect(() => {
     const profileId = chatSession?.profile?.id || null;
     const token = chatSession?.token || '';
     if (profileId) {
       prevPushProfileIdRef.current = profileId;
+      const prefs = getChatNotificationPrefs(profileId);
       void syncWebPushSubscription(profileId);
       if (token) {
-        void syncNativeCallListener({ authToken: token, profileId, enabled: true });
+        void syncNativeCallListener({
+          authToken: token,
+          profileId,
+          enabled: true,
+          notificationsEnabled: prefs.enabled,
+          showPreview: prefs.showPreview,
+        }).then((ok) => {
+          if (!ok || didAutoPromptNativeNotifRef.current) return;
+          didAutoPromptNativeNotifRef.current = true;
+          void getNativeCallPermissionStatus().then((status) => {
+            if (status && !status.notificationsGranted) {
+              void requestNativeCallPermissions({ openFullScreenSettings: false });
+            }
+          });
+        });
       }
     } else if (prevPushProfileIdRef.current) {
       prevPushProfileIdRef.current = null;
+      didAutoPromptNativeNotifRef.current = false;
       void unsubscribeWebPush();
       void clearNativeCallListener();
     }
@@ -2555,7 +2600,8 @@ export default function App() {
           newestIncoming.lastMessageSenderName || 'پیام جدید',
           safePreview,
           unread,
-          profileId
+          profileId,
+          newestIncoming.id
         );
       }
     });

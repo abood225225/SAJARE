@@ -13,11 +13,21 @@ interface NativeCallBridgePluginInterface {
     authToken: string;
     profileId: string;
     enabled: boolean;
+    notificationsEnabled?: boolean;
+    showPreview?: boolean;
   }): Promise<{ ok: boolean; enabled: boolean }>;
   clearSession(): Promise<{ ok: boolean }>;
   setAppInForeground(options: { inForeground: boolean }): Promise<{ ok: boolean }>;
   dismissCallNotification(options: { callId: string }): Promise<{ ok: boolean }>;
   getPendingCallAction(): Promise<{ callId: string; action: string }>;
+  showMessageNotification?(options: {
+    roomId?: string;
+    title: string;
+    body: string;
+    unreadCount?: number;
+  }): Promise<{ ok: boolean }>;
+  clearMessageNotifications?(): Promise<{ ok: boolean }>;
+  consumePendingOpenChat?(): Promise<{ open: boolean }>;
   getPermissionStatus(): Promise<{
     notificationsGranted: boolean;
     fullScreenIntentGranted: boolean;
@@ -25,7 +35,9 @@ interface NativeCallBridgePluginInterface {
     sdkInt?: number;
   }>;
   openBackgroundPermissions?(): Promise<{ ok: boolean; isXiaomi?: boolean }>;
-  requestPermissions(): Promise<{ ok: boolean; isXiaomi?: boolean; openedFullScreenSettings?: boolean }>;
+  requestPermissions(options?: {
+    openFullScreenSettings?: boolean;
+  }): Promise<{ ok: boolean; isXiaomi?: boolean; openedFullScreenSettings?: boolean }>;
 }
 
 const HOST_ORIGIN_STORAGE_KEY = 'shajareh_host_only_origin_v1';
@@ -78,6 +90,8 @@ export async function syncNativeCallListener(params: {
   profileId?: string;
   baseUrl?: string;
   enabled?: boolean;
+  notificationsEnabled?: boolean;
+  showPreview?: boolean;
 }): Promise<boolean> {
   const plugin = getPlugin();
   if (!plugin) return false;
@@ -98,6 +112,8 @@ export async function syncNativeCallListener(params: {
       authToken: token,
       profileId,
       enabled: true,
+      notificationsEnabled: params.notificationsEnabled !== false,
+      showPreview: params.showPreview !== false,
     });
     return Boolean(res?.ok && res?.enabled);
   } catch {
@@ -183,7 +199,9 @@ export async function openNativeBackgroundPermissions(): Promise<{
   }
 }
 
-export async function requestNativeCallPermissions(): Promise<{
+export async function requestNativeCallPermissions(options?: {
+  openFullScreenSettings?: boolean;
+}): Promise<{
   ok: boolean;
   isXiaomi?: boolean;
   openedFullScreenSettings?: boolean;
@@ -191,8 +209,52 @@ export async function requestNativeCallPermissions(): Promise<{
   const plugin = getPlugin();
   if (!plugin) return { ok: false };
   try {
-    return await plugin.requestPermissions();
+    return await plugin.requestPermissions({
+      openFullScreenSettings: options?.openFullScreenSettings !== false,
+    });
   } catch {
     return { ok: false };
+  }
+}
+
+export async function showNativeChatMessageNotification(params: {
+  roomId?: string;
+  title: string;
+  body: string;
+  unreadCount?: number;
+}): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin || typeof plugin.showMessageNotification !== 'function') return false;
+  try {
+    const res = await plugin.showMessageNotification({
+      roomId: params.roomId || '',
+      title: params.title,
+      body: params.body,
+      unreadCount: typeof params.unreadCount === 'number' ? params.unreadCount : 1,
+    });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function clearNativeChatNotifications(): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin || typeof plugin.clearMessageNotifications !== 'function') return;
+  try {
+    await plugin.clearMessageNotifications();
+  } catch {
+    // ignore
+  }
+}
+
+export async function consumeNativePendingOpenChat(): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin || typeof plugin.consumePendingOpenChat !== 'function') return false;
+  try {
+    const res = await plugin.consumePendingOpenChat();
+    return Boolean(res?.open);
+  } catch {
+    return false;
   }
 }

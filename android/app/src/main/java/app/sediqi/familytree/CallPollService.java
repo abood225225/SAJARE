@@ -1,11 +1,16 @@
 package app.sediqi.familytree;
 
+import android.app.AlarmManager;
+import android.app.KeyguardManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
@@ -20,8 +25,9 @@ import java.util.concurrent.TimeUnit;
  * IncomingCallActivity via NotificationCompat.setFullScreenIntent — zero VPN / zero Google needed.
  */
 public class CallPollService extends Service {
-    private static final int POLL_INTERVAL_SECONDS = 5;
+    private static final int POLL_INTERVAL_SECONDS = 3;
     private ScheduledExecutorService executor;
+    private int pollTickCounter = 0;
 
     public static void ensureStarted(Context ctx) {
         if (!CallPrefs.isEnabled(ctx)) return;
@@ -78,7 +84,7 @@ public class CallPollService extends Service {
     private synchronized void startPolling() {
         if (executor != null && !executor.isShutdown()) return;
         executor = Executors.newSingleThreadScheduledExecutor();
-        executor.scheduleWithFixedDelay(this::runPollTick, 2, POLL_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        executor.scheduleWithFixedDelay(this::runPollTick, 1, POLL_INTERVAL_SECONDS, TimeUnit.SECONDS);
     }
 
     private void runPollTick() {
@@ -87,8 +93,12 @@ public class CallPollService extends Service {
                 stopSelf();
                 return;
             }
-            // While app is visibly open, the in-app full-screen call overlay handles signaling directly
-            if (CallPrefs.isInForeground(this)) {
+            // Only skip background polling when the app is visibly foregrounded AND screen is unlocked & awake
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            boolean screenInteractive = pm == null || pm.isInteractive();
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            boolean deviceLocked = km != null && km.isKeyguardLocked();
+            if (CallPrefs.isInForeground(this) && screenInteractive && !deviceLocked) {
                 return;
             }
 
@@ -115,7 +125,37 @@ public class CallPollService extends Service {
                 // Caller cancelled or call expired — dismiss lock-screen UI immediately
                 IncomingCallNotificationHelper.cancelIncomingCall(this, currentlyNotified);
             }
+
+            // Poll new chat messages every 2nd tick (~6s) for native background alerts
+            pollTickCounter++;
+            if (pollTickCounter % 2 == 1) {
+                boolean msgAuthFailed = CallNetworkHelper.pollChatMessages(this);
+                if (msgAuthFailed) {
+                    CallPrefs.clearSession(this);
+                    IncomingCallNotificationHelper.cancelIncomingCall(this, null);
+                    stopSelf();
+                }
+            }
         } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (CallPrefs.isEnabled(this)) {
+            CallPrefs.setInForeground(this, false);
+            try {
+                Intent restart = new Intent(getApplicationContext(), CallPollService.class);
+                int flags = PendingIntent.FLAG_ONE_SHOT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+                PendingIntent pi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        ? PendingIntent.getForegroundService(getApplicationContext(), 4199, restart, flags)
+                        : PendingIntent.getService(getApplicationContext(), 4199, restart, flags);
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null) {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2000L, pi);
+                }
+            } catch (Exception ignored) {}
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override

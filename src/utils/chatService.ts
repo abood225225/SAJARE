@@ -23,7 +23,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth, isDedicatedHostMysqlActive, subscribeDedicatedHostMysqlStatus } from '../firebase';
 import { getStoredAdminToken } from './sectionSecurity';
-import { isCapacitorNativeApp, resolveBackendApiUrl } from './platformApi';
+import { buildPhpRelayApiUrl, isCapacitorNativeApp, resolveBackendApiUrl } from './platformApi';
 import {
   ChatAvatarColor,
   ChatMemberCredentialEntry,
@@ -119,17 +119,7 @@ function notifyPhpChatRefresh(scope: 'settings' | 'profiles' | 'rooms' | 'messag
 }
 
 function buildPhpRelayUrl(phpAction: string, params?: Record<string, string | number | undefined>): string {
-  const sp = new URLSearchParams();
-  sp.set('action', phpAction);
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      if (v !== undefined && v !== '') {
-        sp.set(k, String(v));
-      }
-    }
-  }
-  sp.set('_t', String(Date.now()));
-  return `/api/cloud-relay.php?${sp.toString()}`;
+  return buildPhpRelayApiUrl(phpAction, params);
 }
 
 function isHostStorageEngine(data: Record<string, any> | null): boolean {
@@ -155,6 +145,14 @@ async function chatApiFetch(
   };
 
   if (isCapacitorNativeApp()) {
+    try {
+      const phpRes = await tryPhp();
+      if (phpRes.res.status !== 404 && phpRes.res.status !== 405 && phpRes.data) {
+        return phpRes;
+      }
+    } catch {
+      // Fallback to remote Node backend only if Iranian PHP host is unreachable
+    }
     const res = await fetch(resolveBackendApiUrl(nodePath), { ...init, cache: 'no-store' });
     const data = await safeParseApiJson(res);
     return { res, data, viaPhp: false };
@@ -237,6 +235,28 @@ function writeCachedChatSettings(settings: FamilyChatSettings): void {
     localStorage.setItem(CHAT_SETTINGS_CACHE_KEY, JSON.stringify(settings));
   } catch {
     // ignore storage errors
+  }
+}
+
+const CHAT_PROFILES_CACHE_KEY = 'shajareh_family_chat_profiles_v1';
+const CHAT_ROOMS_CACHE_PREFIX = 'shajareh_family_chat_rooms_v1_';
+const CHAT_MSGS_CACHE_PREFIX = 'shajareh_family_chat_msgs_v1_';
+
+function readJsonCache<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonCache(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors
   }
 }
 
@@ -895,13 +915,28 @@ export function subscribeToChatSettings(
 export function subscribeToChatProfiles(
   onUpdate: (profiles: ChatProfile[]) => void
 ): () => void {
+  let lastSig = '';
+  const cached = readJsonCache<ChatProfile[]>(CHAT_PROFILES_CACHE_KEY);
+  if (Array.isArray(cached) && cached.length > 0) {
+    lastSig = cached.map((p) => `${p.id}:${p.updatedAt || ''}:${p.lastSeenAt || ''}:${p.e2eePublicKey ? p.e2eePublicKey.slice(-12) : ''}:${p.status}`).join('|');
+    onUpdate(cached);
+  }
+
+  const emitProfiles = (rows: ChatProfile[]) => {
+    const sig = rows.map((p) => `${p.id}:${p.updatedAt || ''}:${p.lastSeenAt || ''}:${p.e2eePublicKey ? p.e2eePublicKey.slice(-12) : ''}:${p.status}`).join('|');
+    if (sig === lastSig) return;
+    lastSig = sig;
+    writeJsonCache(CHAT_PROFILES_CACHE_KEY, rows);
+    onUpdate(rows);
+  };
+
   const fetchPhpProfiles = async () => {
     try {
       const { res, data } = await phpChatRequest('chat_profiles');
       if (res.ok && data?.ok && Array.isArray(data.profiles)) {
         const rows = data.profiles.map((p: any) => normalizeProfile(p));
         rows.sort((a: ChatProfile, b: ChatProfile) => a.displayName.localeCompare(b.displayName, 'fa'));
-        onUpdate(rows);
+        emitProfiles(rows);
       }
     } catch {
       // ignore transient poll errors
@@ -909,7 +944,7 @@ export function subscribeToChatProfiles(
   };
 
   if (isPhpChatBackendActive()) {
-    return setupPhpPolling('profiles', 15000, fetchPhpProfiles);
+    return setupPhpPolling('profiles', 20000, fetchPhpProfiles);
   }
 
   let unsubFs: (() => void) | null = null;
@@ -922,7 +957,7 @@ export function subscribeToChatProfiles(
       unsubFs = null;
     }
     if (!unsubPoll) {
-      unsubPoll = setupPhpPolling('profiles', 15000, fetchPhpProfiles);
+      unsubPoll = setupPhpPolling('profiles', 20000, fetchPhpProfiles);
     }
   };
 
@@ -959,13 +994,29 @@ export function subscribeToUserChatRooms(
   profileId: string,
   onUpdate: (rooms: ChatRoom[]) => void
 ): () => void {
+  const cacheKey = `${CHAT_ROOMS_CACHE_PREFIX}${profileId}`;
+  let lastSig = '';
+  const cached = readJsonCache<ChatRoom[]>(cacheKey);
+  if (Array.isArray(cached) && cached.length > 0) {
+    lastSig = cached.map((r) => `${r.id}:${r.updatedAt || ''}:${r.lastMessageAt || ''}:${r.lastMessageText || ''}:${Object.keys(r.e2eeEnvelopes || {}).length}`).join('|');
+    onUpdate(cached);
+  }
+
+  const emitRooms = (rooms: ChatRoom[]) => {
+    const sig = rooms.map((r) => `${r.id}:${r.updatedAt || ''}:${r.lastMessageAt || ''}:${r.lastMessageText || ''}:${Object.keys(r.e2eeEnvelopes || {}).length}`).join('|');
+    if (sig === lastSig) return;
+    lastSig = sig;
+    writeJsonCache(cacheKey, rooms);
+    onUpdate(rooms);
+  };
+
   const fetchPhpRooms = async () => {
     const token = getActiveChatToken();
     if (!token) return;
     try {
       const { res, data } = await phpChatRequest('chat_rooms', { token });
       if (res.ok && data?.ok && Array.isArray(data.rooms)) {
-        onUpdate(data.rooms as ChatRoom[]);
+        emitRooms(data.rooms as ChatRoom[]);
       }
     } catch {
       // ignore transient errors
@@ -973,9 +1024,9 @@ export function subscribeToUserChatRooms(
   };
 
   if (isPhpChatBackendActive()) {
-    return setupPhpPolling('rooms', 5000, fetchPhpRooms, undefined, {
+    return setupPhpPolling('rooms', 6000, fetchPhpRooms, undefined, {
       allowHidden: true,
-      hiddenIntervalMs: 10000,
+      hiddenIntervalMs: 12000,
     });
   }
 
@@ -992,9 +1043,9 @@ export function subscribeToUserChatRooms(
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('chat-backend-switched'));
       }
-      unsubPoll = setupPhpPolling('rooms', 5000, fetchPhpRooms, undefined, {
+      unsubPoll = setupPhpPolling('rooms', 6000, fetchPhpRooms, undefined, {
         allowHidden: true,
-        hiddenIntervalMs: 10000,
+        hiddenIntervalMs: 12000,
       });
     }
   };
@@ -1131,10 +1182,22 @@ export function subscribeToRoomMessages(
   pageSize: number,
   onUpdate: (messages: ChatMessage[], oldestDoc: QueryDocumentSnapshot<DocumentData> | null, hasMore: boolean) => void
 ): () => void {
+  const msgCacheKey = `${CHAT_MSGS_CACHE_PREFIX}${roomId}`;
+  let lastMsgSig = '';
+  const cachedMsgs = readJsonCache<ChatMessage[]>(msgCacheKey);
+  if (Array.isArray(cachedMsgs) && cachedMsgs.length > 0) {
+    lastMsgSig = cachedMsgs.map((m) => `${m.id}:${m.updatedAt || m.createdAt}:${m.isDeleted ? 1 : 0}:${Object.keys(m.reactions || {}).length}`).join('|');
+    const oldestIso = cachedMsgs[0]?.createdAt || '';
+    const cursor = oldestIso
+      ? ({ __phpBeforeIso: oldestIso } as unknown as QueryDocumentSnapshot<DocumentData>)
+      : null;
+    onUpdate(cachedMsgs, cursor, cachedMsgs.length >= pageSize);
+  }
+
   if (isPhpChatBackendActive()) {
     return setupPhpPolling(
       'messages',
-      2500,
+      3000,
       async () => {
         const token = getActiveChatToken() || getStoredAdminToken();
         if (!token) return;
@@ -1145,13 +1208,17 @@ export function subscribeToRoomMessages(
           });
           if (res.ok && data?.ok && Array.isArray(data.messages)) {
             const messages = data.messages as ChatMessage[];
+            if (data.readStates && typeof data.readStates === 'object') {
+              emitPhpReadStates(roomId, data.readStates as Record<string, string>);
+            }
+            const sig = messages.map((m) => `${m.id}:${m.updatedAt || m.createdAt}:${m.isDeleted ? 1 : 0}:${Object.keys(m.reactions || {}).length}`).join('|');
+            if (sig === lastMsgSig) return;
+            lastMsgSig = sig;
+            writeJsonCache(msgCacheKey, messages.slice(-40));
             const oldestIso = messages.length > 0 ? messages[0].createdAt : '';
             const cursor = oldestIso
               ? ({ __phpBeforeIso: oldestIso } as unknown as QueryDocumentSnapshot<DocumentData>)
               : null;
-            if (data.readStates && typeof data.readStates === 'object') {
-              emitPhpReadStates(roomId, data.readStates as Record<string, string>);
-            }
             onUpdate(messages, cursor, Boolean(data.hasMore));
           }
         } catch {
@@ -1516,7 +1583,7 @@ export async function sendChatMessage(params: {
   replyPreviewOverride?: string;
 }): Promise<ChatMessage> {
   const msgType: ChatMessageType = params.type || 'text';
-  const isEnc = Boolean(params.isEncrypted) || String(params.text || '').startsWith('🔒E2EE1:');
+  const isEnc = Boolean(params.isEncrypted) || String(params.text || '').startsWith('🔒E2EE1:') || String(params.text || '').startsWith('🔒E2EE2:');
   const maxLen = isEnc ? 8000 : Math.min(2000, Math.max(100, params.maxMessageLength));
   const cleanText = String(params.text || '').trim().slice(0, maxLen);
   if (msgType === 'text' && !cleanText) {
@@ -1870,7 +1937,7 @@ export async function editChatMessage(params: {
   updateRoomPreview?: boolean;
   isEncrypted?: boolean;
 }): Promise<void> {
-  const isEnc = Boolean(params.isEncrypted) || String(params.text || '').startsWith('🔒E2EE1:');
+  const isEnc = Boolean(params.isEncrypted) || String(params.text || '').startsWith('🔒E2EE1:') || String(params.text || '').startsWith('🔒E2EE2:');
   if (isPhpChatBackendActive()) {
     const token = getActiveChatToken();
     const { res, data } = await phpChatRequest('chat_edit_message', {

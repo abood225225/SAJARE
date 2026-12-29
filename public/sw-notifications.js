@@ -71,6 +71,18 @@ self.addEventListener('push', function (event) {
     }
   }
 
+  if (payload.type === 'call_ended' && payload.callId) {
+    var endTag = 'seddiqi-chat-call-' + String(payload.callId);
+    event.waitUntil(
+      self.registration.getNotifications({ tag: endTag }).then(function (list) {
+        for (var i = 0; i < list.length; i++) {
+          list[i].close();
+        }
+      }).catch(function () {})
+    );
+    return;
+  }
+
   var isIncomingCall = payload.type === 'incoming_call' && Boolean(payload.callId);
   var title =
     payload.title ||
@@ -96,15 +108,10 @@ self.addEventListener('push', function (event) {
         .matchAll({ type: 'window', includeUncontrolled: true })
         .then(function (clientList) {
           var origin = self.location.origin;
-          var hasVisibleClient = false;
+          var hasFocusedVisibleClient = false;
           for (var i = 0; i < clientList.length; i++) {
             var client = clientList[i];
-            if (
-              client.url &&
-              client.url.indexOf(origin) === 0 &&
-              (client.visibilityState === 'visible' || client.focused)
-            ) {
-              hasVisibleClient = true;
+            if (client.url && client.url.indexOf(origin) === 0) {
               try {
                 client.postMessage({
                   type: 'INCOMING_CALL',
@@ -116,11 +123,14 @@ self.addEventListener('push', function (event) {
               } catch (e) {
                 // Ignore closed client
               }
+              if (client.visibilityState === 'visible' && client.focused === true) {
+                hasFocusedVisibleClient = true;
+              }
             }
           }
-          // If the app is already open and visible on screen, suppress the toast
-          // so the full-screen incoming call UI takes over cleanly like a phone call.
-          if (hasVisibleClient) {
+          // Only suppress the persistent notification when the app is actively focused
+          // on screen. Backgrounded or locked-screen devices MUST always show it.
+          if (hasFocusedVisibleClient) {
             return undefined;
           }
 
@@ -136,8 +146,9 @@ self.addEventListener('push', function (event) {
             lang: 'fa',
             tag: tag,
             renotify: true,
+            silent: false,
             requireInteraction: true,
-            vibrate: [600, 250, 600, 250, 600, 250, 600],
+            vibrate: [800, 300, 800, 300, 800, 300, 800],
             actions: [
               { action: 'answer', title: 'پاسخ' },
               { action: 'decline', title: 'رد تماس' },
@@ -165,7 +176,7 @@ self.addEventListener('push', function (event) {
   // Regular chat messages stay as notifications.
   // On iOS 16.4+ Safari PWAs, showNotification MUST always run inside waitUntil,
   // independent of setAppBadge so badge errors can never suppress the notification.
-  var notifPromise = self.registration.showNotification(title, {
+  var msgNotifOptions = {
     body: body,
     icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
@@ -173,8 +184,14 @@ self.addEventListener('push', function (event) {
     lang: 'fa',
     tag: tag,
     renotify: true,
+    silent: false,
+    vibrate: [240, 120, 240],
     requireInteraction: Boolean(payload.requireInteraction),
     data: { url: url },
+  };
+  var notifPromise = self.registration.showNotification(title, msgNotifOptions).catch(function () {
+    delete msgNotifOptions.vibrate;
+    return self.registration.showNotification(title, msgNotifOptions);
   });
 
   var badgePromise = Promise.resolve();

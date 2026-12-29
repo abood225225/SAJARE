@@ -114,6 +114,7 @@ import {
   saveChatRoomEnvelopesApi,
 } from '../utils/chatService';
 import {
+  E2EE_SEAMLESS_PREFIX,
   E2EE_SERVER_PREVIEW_PLACEHOLDER,
   E2eeDecryptedEnvelope,
   E2eeEncryptedFileMeta,
@@ -123,6 +124,7 @@ import {
   createEncryptedKeyBackup,
   decryptMessageEnvelope,
   derivePairwiseAesKey,
+  deriveSeamlessRoomAesKey,
   encryptFileForChatUpload,
   encryptMessageEnvelope,
   generateRandomRoomKeyB64,
@@ -384,6 +386,7 @@ export default function FamilyChatModal({
   const [profileTab, setProfileTab] = useState<'profile' | 'media' | 'password' | 'security'>('profile');
   const [myE2eeIdentity, setMyE2eeIdentity] = useState<LocalE2eeIdentity | null>(null);
   const [activeRoomE2eeKey, setActiveRoomE2eeKey] = useState<CryptoKey | null>(null);
+  const [seamlessRoomKey, setSeamlessRoomKey] = useState<CryptoKey | null>(null);
   const [decryptedMap, setDecryptedMap] = useState<Record<string, E2eeDecryptedEnvelope>>({});
   const [isSecurityModalOpen, setIsSecurityModalOpen] = useState(false);
   const [safetyNumber, setSafetyNumber] = useState('');
@@ -393,6 +396,7 @@ export default function FamilyChatModal({
   const [backupStatus, setBackupStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const publishedKeyRef = useRef<string>('');
   const wrappedEnvelopesRef = useRef<string>('');
+  const prevE2eeRoomIdRef = useRef<string | null>(null);
   const [memberPickerSearch, setMemberPickerSearch] = useState('');
   const [newGroupTitle, setNewGroupTitle] = useState('');
   const [newGroupDesc, setNewGroupDesc] = useState('');
@@ -716,9 +720,48 @@ export default function FamilyChatModal({
     };
   }, [isOpen, liveMyProfile?.id, liveMyProfile?.e2eePublicKey]);
 
-  // E2EE: Derive or unwrap AES-256-GCM key for active room
+  const activeRoomParticipantSig = useMemo(
+    () => (activeRoom?.participantIds ? Array.from(new Set(activeRoom.participantIds)).sort().join(',') : ''),
+    [activeRoom?.participantIds]
+  );
+
+  const activeRoomOtherPeerPubKey = useMemo(() => {
+    if (!activeRoom || activeRoom.type !== 'direct' || !liveMyProfile?.id) return '';
+    const otherId = activeRoom.participantIds.find((id) => id !== liveMyProfile.id);
+    return otherId ? profiles.find((p) => p.id === otherId)?.e2eePublicKey || '' : '';
+  }, [activeRoom?.type, activeRoomParticipantSig, liveMyProfile?.id, profiles]);
+
+  const activeRoomEnvelopesSig = useMemo(() => {
+    const env = activeRoom?.e2eeEnvelopes || {};
+    return Object.keys(env).sort().map((k) => `${k}:${env[k]?.iv || ''}`).join('|');
+  }, [activeRoom?.e2eeEnvelopes]);
+
+  // Derive seamless cross-device AES-256-GCM key immediately when active room changes
   useEffect(() => {
-    setDecryptedMap({});
+    const nextRoomId = isOpen && activeRoom?.id ? activeRoom.id : null;
+    if (prevE2eeRoomIdRef.current !== nextRoomId) {
+      prevE2eeRoomIdRef.current = nextRoomId;
+      setDecryptedMap({});
+    }
+    if (!isOpen || !activeRoom?.id || !isE2eeSupported()) {
+      setSeamlessRoomKey(null);
+      return;
+    }
+    let cancelled = false;
+    deriveSeamlessRoomAesKey(activeRoom.id, activeRoom.participantIds)
+      .then((key) => {
+        if (!cancelled) setSeamlessRoomKey(key);
+      })
+      .catch(() => {
+        if (!cancelled) setSeamlessRoomKey(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeRoom?.id, activeRoomParticipantSig]);
+
+  // E2EE: Derive or unwrap strict per-device AES-256-GCM key for active room (never wipe decryptedMap on polls!)
+  useEffect(() => {
     if (!isOpen || !activeRoom || !liveMyProfile || !myE2eeIdentity || !isE2eeSupported()) {
       setActiveRoomE2eeKey(null);
       return;
@@ -727,15 +770,13 @@ export default function FamilyChatModal({
     (async () => {
       try {
         if (activeRoom.type === 'direct') {
-          const otherId = activeRoom.participantIds.find((id) => id !== liveMyProfile.id);
-          const otherProfile = otherId ? profiles.find((p) => p.id === otherId) : null;
-          if (!otherProfile?.e2eePublicKey) {
+          if (!activeRoomOtherPeerPubKey) {
             if (!cancelled) setActiveRoomE2eeKey(null);
             return;
           }
           const key = await derivePairwiseAesKey(
             myE2eeIdentity.privateJwk,
-            otherProfile.e2eePublicKey,
+            activeRoomOtherPeerPubKey,
             activeRoom.id
           );
           if (!cancelled) setActiveRoomE2eeKey(key);
@@ -797,25 +838,27 @@ export default function FamilyChatModal({
     isOpen,
     activeRoom?.id,
     activeRoom?.type,
-    activeRoom?.participantIds,
-    activeRoom?.e2eeEnvelopes,
+    activeRoomParticipantSig,
+    activeRoomOtherPeerPubKey,
+    activeRoomEnvelopesSig,
     liveMyProfile?.id,
     myE2eeIdentity,
-    profiles,
   ]);
 
-  // E2EE: Decrypt encrypted messages in active room asynchronously
+  // E2EE: Decrypt both E2EE1 (device-ECDH) and E2EE2 (seamless cross-device AES-256-GCM) asynchronously
   useEffect(() => {
-    if (!activeRoomE2eeKey || mergedMessages.length === 0) return;
+    if ((!activeRoomE2eeKey && !seamlessRoomKey) || mergedMessages.length === 0) return;
     let cancelled = false;
     (async () => {
       const additions: Record<string, E2eeDecryptedEnvelope> = {};
       for (const msg of mergedMessages) {
         if (!isE2eeCiphertext(msg.text)) continue;
+        if (decryptedMap[msg.id]) continue;
         const env = await decryptMessageEnvelope(
           activeRoomE2eeKey,
           msg.text,
-          `${activeRoom?.id || ''}:${msg.id}:${msg.updatedAt || msg.createdAt}`
+          `${activeRoom?.id || ''}:${msg.id}:${msg.updatedAt || msg.createdAt}`,
+          seamlessRoomKey
         );
         if (env && !cancelled) {
           additions[msg.id] = env;
@@ -828,7 +871,7 @@ export default function FamilyChatModal({
     return () => {
       cancelled = true;
     };
-  }, [activeRoomE2eeKey, mergedMessages, activeRoom?.id]);
+  }, [activeRoomE2eeKey, seamlessRoomKey, mergedMessages, activeRoom?.id]);
 
   // Compute 60-digit Safety Number when verification modal opens for a direct chat
   useEffect(() => {
@@ -861,9 +904,9 @@ export default function FamilyChatModal({
         const dec = decryptedMap[msg.id];
         if (dec) return dec.t;
         return tr(
-          '🔒 پیام رمزگذاری‌شده (در حال رمزگشایی یا نیازمند کلید قبلی)',
-          '🔒 رسالة مشفّرة',
-          '🔒 Encrypted message'
+          '🔒 پیام رمزگذاری‌شده (ارسال‌شده در دستگاه قبلی)',
+          '🔒 رسالة مشفّرة (من جهاز سابق)',
+          '🔒 Encrypted on previous device'
         );
       }
       return msg.text;
@@ -1316,18 +1359,24 @@ export default function FamilyChatModal({
     setSending(true);
     setIsEmojiPickerOpen(false);
     try {
-      const canEncrypt = Boolean(activeRoomE2eeKey && isE2eeSupported());
+      const encryptKey = seamlessRoomKey || activeRoomE2eeKey;
+      const encryptPrefix = seamlessRoomKey ? E2EE_SEAMLESS_PREFIX : undefined;
+      const canEncrypt = Boolean(encryptKey && isE2eeSupported());
       if (editingMsg) {
         const latestMsg = mergedMessages[mergedMessages.length - 1];
         let payloadText = trimmed;
         let isEncrypted = false;
-        if (canEncrypt && activeRoomE2eeKey) {
+        if (canEncrypt && encryptKey) {
           const prevMeta = decryptedMap[editingMsg.id]?.f;
-          payloadText = await encryptMessageEnvelope(activeRoomE2eeKey, {
-            v: 1,
-            t: trimmed,
-            ...(prevMeta ? { f: prevMeta } : {}),
-          });
+          payloadText = await encryptMessageEnvelope(
+            encryptKey,
+            {
+              v: 1,
+              t: trimmed,
+              ...(prevMeta ? { f: prevMeta } : {}),
+            },
+            encryptPrefix
+          );
           isEncrypted = true;
         }
         await editChatMessage({
@@ -1346,7 +1395,7 @@ export default function FamilyChatModal({
         let payloadText = trimmed;
         let isEncrypted = false;
         let replyPreviewOverride: string | undefined;
-        if (canEncrypt && activeRoomE2eeKey) {
+        if (canEncrypt && encryptKey) {
           const replyDec = targetReply
             ? getChatAttachmentPreview(
                 targetReply.type,
@@ -1356,11 +1405,15 @@ export default function FamilyChatModal({
                   : targetReply.text
               ).slice(0, 120)
             : '';
-          payloadText = await encryptMessageEnvelope(activeRoomE2eeKey, {
-            v: 1,
-            t: trimmed,
-            ...(replyDec ? { r: replyDec } : {}),
-          });
+          payloadText = await encryptMessageEnvelope(
+            encryptKey,
+            {
+              v: 1,
+              t: trimmed,
+              ...(replyDec ? { r: replyDec } : {}),
+            },
+            encryptPrefix
+          );
           isEncrypted = true;
           if (targetReply) {
             replyPreviewOverride = E2EE_SERVER_PREVIEW_PLACEHOLDER;
@@ -1397,7 +1450,9 @@ export default function FamilyChatModal({
     let payloadText = rawCaption;
     let isEncrypted = false;
     let replyPreviewOverride: string | undefined;
-    if (activeRoomE2eeKey && isE2eeSupported()) {
+    const encryptKey = seamlessRoomKey || activeRoomE2eeKey;
+    const encryptPrefix = seamlessRoomKey ? E2EE_SEAMLESS_PREFIX : undefined;
+    if (encryptKey && isE2eeSupported()) {
       const replyDec = targetReply
         ? getChatAttachmentPreview(
             targetReply.type,
@@ -1407,12 +1462,16 @@ export default function FamilyChatModal({
               : targetReply.text
           ).slice(0, 120)
         : '';
-      payloadText = await encryptMessageEnvelope(activeRoomE2eeKey, {
-        v: 1,
-        t: rawCaption,
-        ...(replyDec ? { r: replyDec } : {}),
-        ...(e2eeFileMeta ? { f: e2eeFileMeta } : {}),
-      });
+      payloadText = await encryptMessageEnvelope(
+        encryptKey,
+        {
+          v: 1,
+          t: rawCaption,
+          ...(replyDec ? { r: replyDec } : {}),
+          ...(e2eeFileMeta ? { f: e2eeFileMeta } : {}),
+        },
+        encryptPrefix
+      );
       isEncrypted = true;
       if (targetReply) {
         replyPreviewOverride = E2EE_SERVER_PREVIEW_PLACEHOLDER;
@@ -2754,13 +2813,13 @@ export default function FamilyChatModal({
                           type="button"
                           onClick={() => setIsSecurityModalOpen(true)}
                           title={
-                            activeRoomE2eeKey
-                              ? tr('رمزگذاری سرتاسری فعال — مشاهده کد امنیتی', 'التشفير التام مفعّل', 'End-to-end encrypted — verify safety number')
-                              : tr('در انتظار فعال‌سازی کلید رمزگذاری طرف مقابل', 'بانتظار مفتاح التشفير', 'Waiting for peer encryption key')
+                            seamlessRoomKey || activeRoomE2eeKey
+                              ? tr('رمزگذاری AES-256 فعال — مشاهده امنیت گفتگو', 'التشفير AES-256 مفعّل', 'AES-256 encryption active')
+                              : tr('در حال آماده‌سازی امنیت گفتگو', 'جاري تجهيز الأمان', 'Preparing encryption')
                           }
                           aria-label={tr('وضعیت رمزگذاری', 'حالة التشفير', 'Encryption status')}
                           className={`min-h-[34px] w-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                            activeRoomE2eeKey
+                            seamlessRoomKey || activeRoomE2eeKey
                               ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
                               : 'bg-stone-100 dark:bg-slate-800 text-stone-400 hover:bg-stone-200 dark:hover:bg-slate-700'
                           }`}
@@ -3363,9 +3422,9 @@ export default function FamilyChatModal({
                                         ? decryptedMap[msg.id]
                                           ? renderSafeMessageText(decryptedMap[msg.id].t, isMine)
                                           : tr(
-                                              '🔒 پیام رمزگذاری‌شده (نیازمند کلید رمزنگاری این دستگاه)',
-                                              '🔒 رسالة مشفرة',
-                                              '🔒 Encrypted message'
+                                              '🔒 پیام رمزگذاری‌شده (روی دستگاه قبلی ارسال شده)',
+                                              '🔒 رسالة مشفّرة (من جهاز سابق)',
+                                              '🔒 Encrypted on previous device'
                                             )
                                         : renderSafeMessageText(msg.text, isMine)}
                                     </p>

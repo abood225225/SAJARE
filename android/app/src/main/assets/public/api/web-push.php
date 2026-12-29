@@ -225,7 +225,7 @@ function wpGetDefaultSubject() {
  * Sends a single encrypted Web Push notification.
  * Returns ['ok' => bool, 'status' => int, 'gone' => bool, 'error' => string]
  */
-function wpSendWebPush($subscription, $payloadArray, $vapidKeys, $subject = '', $timeoutSec = 5) {
+function wpSendWebPush($subscription, $payloadArray, $vapidKeys, $subject = '', $timeoutSec = 5, $ttlSec = 86400, $urgency = 'high') {
     $endpoint = trim((string)($subscription['endpoint'] ?? ''));
     $p256dh = trim((string)($subscription['p256dh'] ?? ''));
     $auth = trim((string)($subscription['auth'] ?? ''));
@@ -238,6 +238,8 @@ function wpSendWebPush($subscription, $payloadArray, $vapidKeys, $subject = '', 
     if ($subject === '') {
         $subject = wpGetDefaultSubject();
     }
+    $cleanTtl = max(0, min(604800, (int)$ttlSec));
+    $cleanUrgency = in_array($urgency, ['very-low', 'low', 'normal', 'high'], true) ? $urgency : 'high';
 
     try {
         $payloadJson = json_encode($payloadArray, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -256,14 +258,15 @@ function wpSendWebPush($subscription, $payloadArray, $vapidKeys, $subject = '', 
         CURLOPT_POSTFIELDS => $body,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT => $timeoutSec,
-        CURLOPT_CONNECTTIMEOUT => 3,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_IPRESOLVE => defined('CURL_IPRESOLVE_V4') ? CURL_IPRESOLVE_V4 : 1,
         CURLOPT_HTTPHEADER => [
             'Authorization: ' . $authHeader,
             'Content-Encoding: aes128gcm',
             'Content-Type: application/octet-stream',
             'Content-Length: ' . strlen($body),
-            'TTL: 86400',
-            'Urgency: high',
+            'TTL: ' . $cleanTtl,
+            'Urgency: ' . $cleanUrgency,
         ],
     ]);
     $respBody = curl_exec($ch);

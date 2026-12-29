@@ -3,14 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { isCapacitorNativeApp, REMOTE_BACKEND_ORIGIN, resolveBackendApiUrl } from './platformApi';
+import { isCapacitorNativeApp, REMOTE_BACKEND_ORIGIN, resolveBackendApiUrl, resolvePhpRelayPath } from './platformApi';
 
 const DB_NAME = 'shajareh_video_vault_v1';
 const STORE_NAME = 'videos';
 const LOCAL_VIDEO_PREFIX = 'local-video://';
 
 let sameOriginNodeVideoUnsupported = isCapacitorNativeApp();
-let sameOriginPhpVideoUnsupported = isCapacitorNativeApp();
+let sameOriginPhpVideoUnsupported = false;
 
 const memoryObjectUrlCache = new Map<string, string>();
 
@@ -253,7 +253,7 @@ export async function uploadVideoToHost(
       if (tier === 'node') {
         chunkUrl = `/api/videos/upload-chunk?uploadId=${encodeURIComponent(uploadId)}&ext=${encodeURIComponent(safeExt)}&chunkIndex=${i}&totalChunks=${totalChunks}`;
       } else if (tier === 'php') {
-        chunkUrl = `/api/cloud-relay.php?action=video_upload_chunk&uploadId=${encodeURIComponent(uploadId)}&ext=${encodeURIComponent(safeExt)}&chunkIndex=${i}&totalChunks=${totalChunks}`;
+        chunkUrl = resolvePhpRelayPath(`/api/cloud-relay.php?action=video_upload_chunk&uploadId=${encodeURIComponent(uploadId)}&ext=${encodeURIComponent(safeExt)}&chunkIndex=${i}&totalChunks=${totalChunks}`);
       } else {
         chunkUrl = `${REMOTE_BACKEND_ORIGIN}/api/videos/upload-chunk?uploadId=${encodeURIComponent(uploadId)}&ext=${encodeURIComponent(safeExt)}&chunkIndex=${i}&totalChunks=${totalChunks}`;
       }
@@ -277,7 +277,7 @@ export async function uploadVideoToHost(
       tier === 'node'
         ? '/api/videos/upload-complete'
         : tier === 'php'
-        ? '/api/cloud-relay.php?action=video_upload_complete'
+        ? resolvePhpRelayPath('/api/cloud-relay.php?action=video_upload_complete')
         : `${REMOTE_BACKEND_ORIGIN}/api/videos/upload-complete`;
 
     const completeRes = await fetch(completeUrl, {

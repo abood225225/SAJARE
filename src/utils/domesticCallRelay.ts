@@ -20,11 +20,11 @@ import {
 } from './chatE2ee';
 
 const TARGET_SAMPLE_RATE = 8000;
-const CHUNK_FLUSH_MS = 240;
-const VIDEO_FRAME_INTERVAL_MS = 260; // ~3.8 FPS
+const CHUNK_FLUSH_MS = 220;
 const VIDEO_WIDTH = 240;
 const VIDEO_HEIGHT = 180;
 const PULL_INTERVAL_MS = 240;
+const INFLIGHT_WATCHDOG_MS = 4000;
 
 // G.711 µ-law encoding/decoding (universal, tiny, zero codec mismatch)
 function linearToMulaw(sample: number): number {
@@ -133,6 +133,10 @@ export class DomesticCallRelaySession {
   private pullTimer: number | null = null;
   private pushInflight = false;
   private pullInflight = false;
+  private pushInflightSince = 0;
+  private pullInflightSince = 0;
+  private smoothedRttMs = 350;
+  private lastVideoCaptureAt = 0;
 
   constructor(params: {
     aesKey: CryptoKey;
@@ -174,8 +178,8 @@ export class DomesticCallRelaySession {
             const ch = ev.inputBuffer.getChannelData(0);
             const encoded = downsampleTo8kMulaw(ch, ctx.sampleRate);
             this.pendingMulawChunks.push(encoded);
-            // Cap buffer to ~1.2s to avoid lag on slow links
-            if (this.pendingMulawChunks.length > 10) {
+            // Cap buffer to ~0.9s to minimize voice lag on weak links
+            if (this.pendingMulawChunks.length > 8) {
               this.pendingMulawChunks.shift();
             }
           };
@@ -230,10 +234,28 @@ export class DomesticCallRelaySession {
       if (this.stopped || this.cb.isCamOff()) return;
       if (!this.captureVideoEl || !this.captureCanvas) return;
       if (this.captureVideoEl.readyState < 2) return;
+
+      // Adapt video bitrate/FPS dynamically to measured Iranian network RTT (prioritize voice!)
+      const rtt = this.smoothedRttMs;
+      if (rtt > 1800) return; // Keep audio flowing uninterrupted during severe packet loss
+      const minGapMs = rtt > 900 ? 650 : rtt > 450 ? 420 : 280;
+      const now = Date.now();
+      if (now - this.lastVideoCaptureAt < minGapMs) return;
+      this.lastVideoCaptureAt = now;
+
+      const targetW = rtt > 900 ? 160 : rtt > 450 ? 192 : VIDEO_WIDTH;
+      const targetH = rtt > 900 ? 120 : rtt > 450 ? 144 : VIDEO_HEIGHT;
+      const quality = rtt > 900 ? 0.24 : rtt > 450 ? 0.30 : 0.38;
+
+      if (this.captureCanvas.width !== targetW || this.captureCanvas.height !== targetH) {
+        this.captureCanvas.width = targetW;
+        this.captureCanvas.height = targetH;
+      }
+
       const ctx = this.captureCanvas.getContext('2d');
       if (!ctx) return;
       try {
-        ctx.drawImage(this.captureVideoEl, 0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+        ctx.drawImage(this.captureVideoEl, 0, 0, targetW, targetH);
         this.captureCanvas.toBlob(
           (blob) => {
             if (!blob || this.stopped) return;
@@ -244,23 +266,37 @@ export class DomesticCallRelaySession {
             });
           },
           'image/jpeg',
-          0.42
+          quality
         );
       } catch {
         // Ignore transient canvas capture errors
       }
-    }, VIDEO_FRAME_INTERVAL_MS);
+    }, 180);
+  }
+
+  private updateRtt(sampleMs: number): void {
+    const clamped = Math.max(40, Math.min(3500, sampleMs));
+    this.smoothedRttMs = this.smoothedRttMs * 0.72 + clamped * 0.28;
   }
 
   private async flushOutgoing(): Promise<void> {
-    if (this.stopped || this.pushInflight) return;
+    if (this.stopped) return;
+    if (this.pushInflight) {
+      if (Date.now() - this.pushInflightSince > INFLIGHT_WATCHDOG_MS) {
+        this.pushInflight = false;
+      } else {
+        return;
+      }
+    }
     const chunks = this.pendingMulawChunks.splice(0, this.pendingMulawChunks.length);
-    const videoBytes = this.pendingVideoBytes;
+    const videoBytes = this.smoothedRttMs > 1800 ? null : this.pendingVideoBytes;
     this.pendingVideoBytes = null;
 
     if (chunks.length === 0 && !videoBytes) return;
 
     this.pushInflight = true;
+    this.pushInflightSince = Date.now();
+    const t0 = Date.now();
     try {
       let audioEncrypted: { iv: string; ct: string } | null = null;
       let videoEncrypted: { iv: string; ct: string } | null = null;
@@ -290,7 +326,9 @@ export class DomesticCallRelaySession {
         ...(videoEncrypted ? { v: `${videoEncrypted.iv}.${videoEncrypted.ct}` } : {}),
       };
       await this.cb.pushPacket(packet);
+      this.updateRtt(Date.now() - t0);
     } catch {
+      this.updateRtt(Date.now() - t0 + 400);
       // Drop packet on transient network blip to stay real-time
     } finally {
       this.pushInflight = false;
@@ -298,10 +336,20 @@ export class DomesticCallRelaySession {
   }
 
   private async pullIncoming(): Promise<void> {
-    if (this.stopped || this.pullInflight) return;
+    if (this.stopped) return;
+    if (this.pullInflight) {
+      if (Date.now() - this.pullInflightSince > INFLIGHT_WATCHDOG_MS) {
+        this.pullInflight = false;
+      } else {
+        return;
+      }
+    }
     this.pullInflight = true;
+    this.pullInflightSince = Date.now();
+    const t0 = Date.now();
     try {
       const packets = await this.cb.pullPackets(this.recvSeq);
+      this.updateRtt(Date.now() - t0);
       if (this.stopped || !Array.isArray(packets) || packets.length === 0) return;
 
       let latestVideo: string | null = null;

@@ -36,8 +36,36 @@ public class MainActivity extends BridgeActivity {
         super.onPause();
     }
 
+    @Override
+    public void onStop() {
+        CallPrefs.setInForeground(this, false);
+        super.onStop();
+    }
+
+    @Override
+    public void onDestroy() {
+        CallPrefs.setInForeground(this, false);
+        super.onDestroy();
+    }
+
     private void handleCallIntent(Intent intent, boolean dispatchLive) {
         if (intent == null) return;
+
+        // Handle tapping a native chat message notification
+        if (intent.getBooleanExtra(IncomingCallNotificationHelper.EXTRA_OPEN_CHAT, false)) {
+            IncomingCallNotificationHelper.cancelChatMessageNotifications(this);
+            CallPrefs.setPendingOpenChat(this, true);
+            if (dispatchLive && getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().post(() ->
+                        getBridge().getWebView().evaluateJavascript(
+                                "window.dispatchEvent(new CustomEvent('open-family-chat'));",
+                                null
+                        )
+                );
+            }
+            return;
+        }
+
         String callId = intent.getStringExtra(IncomingCallNotificationHelper.EXTRA_CALL_ID);
         String callAction = intent.getStringExtra(IncomingCallNotificationHelper.EXTRA_CALL_ACTION);
         if (callId == null || callId.trim().isEmpty()) return;

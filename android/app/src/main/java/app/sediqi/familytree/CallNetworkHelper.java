@@ -163,6 +163,107 @@ public final class CallNetworkHelper {
         }).start();
     }
 
+    /**
+     * Polls /api/cloud-relay.php?action=chat_rooms in background on Android APK
+     * and posts native sound/banner notifications for genuinely new incoming messages.
+     */
+    public static boolean pollChatMessages(Context ctx) {
+        if (!CallPrefs.isChatNotifEnabled(ctx)) return false;
+        String baseUrl = CallPrefs.getBaseUrl(ctx);
+        String token = CallPrefs.getAuthToken(ctx);
+        String profileId = CallPrefs.getProfileId(ctx);
+        if (baseUrl.isEmpty() || token.isEmpty() || profileId.isEmpty()) return false;
+
+        HttpURLConnection conn = null;
+        try {
+            String endpoint = baseUrl + "/api/cloud-relay.php?action=chat_rooms&_t=" + System.currentTimeMillis();
+            URL url = new URL(endpoint);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestProperty("X-Auth-Token", token);
+            conn.setRequestProperty("Accept", "application/json");
+
+            int code = conn.getResponseCode();
+            if (code == 401 || code == 403) {
+                return true; // authFailed
+            }
+            if (code < 200 || code >= 300) {
+                return false;
+            }
+
+            String body = readStream(conn.getInputStream());
+            JSONObject root = new JSONObject(body);
+            if (!root.optBoolean("ok", false)) return false;
+
+            JSONArray rooms = root.optJSONArray("rooms");
+            if (rooms == null) return false;
+
+            boolean seeded = CallPrefs.isMsgPollSeeded(ctx);
+            JSONObject prevMap;
+            try {
+                prevMap = new JSONObject(CallPrefs.getLastSeenRoomsJson(ctx));
+            } catch (Exception e) {
+                prevMap = new JSONObject();
+            }
+            JSONObject nextMap = new JSONObject();
+            boolean showPreview = CallPrefs.isShowPreviewEnabled(ctx);
+
+            for (int i = 0; i < rooms.length(); i++) {
+                JSONObject room = rooms.optJSONObject(i);
+                if (room == null) continue;
+                String roomId = room.optString("id", "").trim();
+                String lastAt = room.optString("lastMessageAt", "").trim();
+                String senderId = room.optString("lastMessageSenderId", "").trim();
+                if (roomId.isEmpty() || lastAt.isEmpty()) continue;
+
+                nextMap.put(roomId, lastAt);
+                if (!seeded) continue;
+                if (senderId.equals(profileId)) continue;
+
+                String prevAt = prevMap.optString(roomId, "");
+                if (!prevAt.equals(lastAt) && (prevAt.isEmpty() || lastAt.compareTo(prevAt) > 0)) {
+                    String senderName = room.optString("lastMessageSenderName", "اعضای خانواده").trim();
+                    if (senderName.isEmpty()) senderName = "اعضای خانواده";
+                    String roomTitle = room.optString("title", "").trim();
+                    String roomType = room.optString("type", "direct");
+                    String rawText = room.optString("lastMessageText", "").trim();
+                    boolean isEncrypted = rawText.startsWith("\uD83D\uDD12E2EE1:") || rawText.startsWith("\uD83D\uDD12E2EE2:");
+
+                    String notifTitle = ("group".equals(roomType) && !roomTitle.isEmpty())
+                            ? (roomTitle + " • " + senderName)
+                            : ("پیام جدید از " + senderName);
+                    String notifBody;
+                    if (!showPreview) {
+                        notifBody = "یک پیام جدید در چت خانواده دارید";
+                    } else if (isEncrypted) {
+                        notifBody = "\uD83D\uDD12 یک پیام رمزگذاری‌شده جدید دریافت کردید";
+                    } else if (!rawText.isEmpty()) {
+                        notifBody = rawText.length() > 140 ? rawText.substring(0, 140) + "…" : rawText;
+                    } else {
+                        notifBody = "یک پیام جدید در چت خانواده دارید";
+                    }
+
+                    IncomingCallNotificationHelper.showChatMessageNotification(ctx, roomId, notifTitle, notifBody, 1);
+                }
+            }
+
+            CallPrefs.saveLastSeenRoomsJson(ctx, nextMap.toString());
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
     private static String readStream(InputStream is) throws Exception {
         if (is == null) return "";
         StringBuilder sb = new StringBuilder();

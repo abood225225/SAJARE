@@ -1,7 +1,7 @@
 import { isDedicatedHostMysqlActive } from '../firebase';
 import { getChatNotificationPrefs, getNotificationPermissionState } from './chatNotifications';
 import { getMutedRoomIds, getStoredChatSession } from './chatService';
-import { isCapacitorNativeApp, resolveBackendApiUrl } from './platformApi';
+import { isCapacitorNativeApp, resolveBackendApiUrl, resolvePhpRelayPath } from './platformApi';
 
 export interface WebPushSyncResult {
   ok: boolean;
@@ -64,7 +64,7 @@ async function callPushApi(
   const bodyStr = options.body ? JSON.stringify(options.body) : undefined;
 
   const tryPhp = async () => {
-    const res = await fetch(`/api/cloud-relay.php?action=${encodeURIComponent(phpAction)}&_t=${Date.now()}`, {
+    const res = await fetch(resolvePhpRelayPath(`/api/cloud-relay.php?action=${encodeURIComponent(phpAction)}&_t=${Date.now()}`), {
       method,
       headers,
       body: bodyStr,

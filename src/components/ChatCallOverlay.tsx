@@ -226,10 +226,17 @@ export default function ChatCallOverlay({
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
+          channelCount: 1,
+          sampleRate: 16000,
         },
         video:
           kind === 'video'
-            ? { facingMode: facing, width: { ideal: 480 }, height: { ideal: 360 } }
+            ? {
+                facingMode: facing,
+                width: { ideal: 320, max: 480 },
+                height: { ideal: 240, max: 360 },
+                frameRate: { ideal: 15, max: 20 },
+              }
             : false,
       };
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -281,27 +288,140 @@ export default function ChatCallOverlay({
     setElapsedSec(0);
   }, [attachLocalStream, attachRemoteStream, releaseWakeLock, stopPcOnly, stopRelayOnly]);
 
-  const finishCallUi = useCallback(
-    (message: string, delayMs = 2000) => {
-      const endedId = activeCallIdRef.current || '';
-      if (endedId) {
-        void dismissNativeCallNotification(endedId);
+  const detachAndDeferCleanup = useCallback(
+    (endedId: string) => {
+      if (connectFailTimerRef.current !== null) {
+        window.clearTimeout(connectFailTimerRef.current);
+        connectFailTimerRef.current = null;
       }
-      cleanupMediaAndPc();
+      if (iceFlushTimerRef.current !== null) {
+        window.clearTimeout(iceFlushTimerRef.current);
+        iceFlushTimerRef.current = null;
+      }
+      if (autoFallbackTimerRef.current !== null) {
+        window.clearTimeout(autoFallbackTimerRef.current);
+        autoFallbackTimerRef.current = null;
+      }
+      pendingIceBatchRef.current = [];
+      addedCandidatesRef.current.clear();
+
+      const pc = pcRef.current;
+      pcRef.current = null;
+      const relay = relaySessionRef.current;
+      relaySessionRef.current = null;
+      relayStartingRef.current = false;
+      const localStream = localStreamRef.current;
+      localStreamRef.current = null;
+      const remoteStream = remoteStreamRef.current;
+      remoteStreamRef.current = null;
+      const wakeLock = wakeLockRef.current;
+      wakeLockRef.current = null;
+      ephemeralKeyRef.current = null;
+
+      // Clear DOM media references right away so WebView drops the video layer immediately
+      attachLocalStream(null);
+      attachRemoteStream(null);
+      setRemoteRelayFrameUrl(null);
+      setPeerConnState('new');
+      setActiveTransport('none');
+      activeTransportRef.current = 'none';
+      setShowRelaySwitchBtn(false);
+      setMicMuted(false);
+      setCamOff(false);
+      setElapsedSec(0);
+
+      // Stop ringtone synchronously so audio stops instantly on tap
+      stopCallRingtone();
+
+      // Defer blocking WebRTC/hardware track teardown to the next macrotask
+      // so the call overlay closes on the very next frame (0ms perceived delay)
+      window.setTimeout(() => {
+        if (endedId) {
+          void dismissNativeCallNotification(endedId);
+        }
+        if (wakeLock) {
+          void wakeLock.release().catch(() => {});
+        }
+        if (relay) {
+          try {
+            relay.stop();
+          } catch {
+            // Ignore
+          }
+        }
+        if (pc) {
+          try {
+            pc.onicecandidate = null;
+            pc.ontrack = null;
+            pc.onconnectionstatechange = null;
+            pc.close();
+          } catch {
+            // Ignore
+          }
+        }
+        if (localStream) {
+          for (const track of localStream.getTracks()) {
+            try {
+              track.stop();
+            } catch {
+              // Ignore
+            }
+          }
+        }
+        if (remoteStream) {
+          for (const track of remoteStream.getTracks()) {
+            try {
+              track.stop();
+            } catch {
+              // Ignore
+            }
+          }
+        }
+      }, 0);
+    },
+    [attachLocalStream, attachRemoteStream]
+  );
+
+  const immediateDismissCallUi = useCallback(() => {
+    const endedId = activeCallIdRef.current || '';
+    if (closeOverlayTimerRef.current !== null) {
+      window.clearTimeout(closeOverlayTimerRef.current);
+      closeOverlayTimerRef.current = null;
+    }
+    phaseRef.current = 'idle';
+    activeCallIdRef.current = null;
+    setPhase('idle');
+    setCurrentCall(null);
+    setStatusNotice('');
+    setErrorText('');
+    detachAndDeferCleanup(endedId);
+  }, [detachAndDeferCleanup]);
+
+  const finishCallUi = useCallback(
+    (message: string, delayMs = 700) => {
+      if (delayMs <= 0) {
+        immediateDismissCallUi();
+        return;
+      }
+      const endedId = activeCallIdRef.current || '';
+      activeCallIdRef.current = null;
+      phaseRef.current = 'ended';
+      detachAndDeferCleanup(endedId);
       setStatusNotice(message);
       setPhase('ended');
       if (closeOverlayTimerRef.current !== null) {
         window.clearTimeout(closeOverlayTimerRef.current);
       }
       closeOverlayTimerRef.current = window.setTimeout(() => {
+        closeOverlayTimerRef.current = null;
+        phaseRef.current = 'idle';
         setPhase('idle');
         setCurrentCall(null);
-        activeCallIdRef.current = null;
         setStatusNotice('');
         setErrorText('');
       }, delayMs);
     },
-    [cleanupMediaAndPc]
+    [detachAndDeferCleanup, immediateDismissCallUi]
   );
 
   // Start encrypted domestic PHP HTTPS relay session
@@ -479,7 +599,7 @@ export default function ChatCallOverlay({
 
   const createPeerConnection = useCallback(
     async (kind: ChatCallKind, role: 'caller' | 'callee', iceServers: RTCIceServer[]) => {
-      const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
+      const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 2 });
       pcRef.current = pc;
 
       const remoteStream = new MediaStream();
@@ -576,7 +696,7 @@ export default function ChatCallOverlay({
           const myEph = ephemeralKeyRef.current;
           void switchCallToDomesticRelayApi(callId, myEph?.publicKeyStr);
         }
-      }, 5000);
+      }, 3500);
     },
     []
   );
@@ -728,8 +848,10 @@ export default function ChatCallOverlay({
     async (explicitCall?: ChatCallSession) => {
       const target = explicitCall || currentCall;
       if (!target || !myProfile?.id) return;
+      const attemptId = ++callAttemptIdRef.current;
       stopCallRingtone();
       setErrorText('');
+      phaseRef.current = 'connecting';
       setPhase('connecting');
       activeCallIdRef.current = target.id;
       setCurrentCall(target);
@@ -739,6 +861,7 @@ export default function ChatCallOverlay({
           fetchCallIceConfig(),
           generateEphemeralCallKeyPair(),
         ]);
+        if (callAttemptIdRef.current !== attemptId || activeCallIdRef.current !== target.id) return;
         setRelayModeSetting(callRelayMode);
         relayModeSettingRef.current = callRelayMode;
         ephemeralKeyRef.current = myEph;
@@ -751,6 +874,10 @@ export default function ChatCallOverlay({
 
         if (useDomestic) {
           await ensureLocalMedia(target.kind, 'user');
+          if (callAttemptIdRef.current !== attemptId || activeCallIdRef.current !== target.id) {
+            cleanupMediaAndPc();
+            return;
+          }
           const ansRes = await answerIncomingCallApi({
             callId: target.id,
             answerSdp: 'RELAY_ONLY',
@@ -758,10 +885,15 @@ export default function ChatCallOverlay({
             relayMode: 'php-https',
             calleeE2eePub: myEph?.publicKeyStr,
           });
+          if (callAttemptIdRef.current !== attemptId || activeCallIdRef.current !== target.id) {
+            if (ansRes.ok) void endCallApi(target.id, 'ended');
+            cleanupMediaAndPc();
+            return;
+          }
           if (!ansRes.ok) {
             finishCallUi(
               ansRes.error || tr('تماس دیگر در دسترس نیست.', 'المكالمة لم تعد متاحة.', 'Call unavailable.'),
-              2400
+              1400
             );
             return;
           }
@@ -772,14 +904,22 @@ export default function ChatCallOverlay({
         }
 
         if (!target.offerSdp) {
-          finishCallUi(tr('اطلاعات تماس ناقص است.', 'بيانات المكالمة ناقصة.', 'Call offer missing.'), 2400);
+          finishCallUi(tr('اطلاعات تماس ناقص است.', 'بيانات المكالمة ناقصة.', 'Call offer missing.'), 1400);
           return;
         }
 
         const pc = await createPeerConnection(target.kind, 'callee', iceServers);
+        if (callAttemptIdRef.current !== attemptId || activeCallIdRef.current !== target.id) {
+          cleanupMediaAndPc();
+          return;
+        }
         await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: target.offerSdp }));
         await applyRemoteCandidates(target.callerCandidates);
         const answer = await pc.createAnswer();
+        if (callAttemptIdRef.current !== attemptId || activeCallIdRef.current !== target.id) {
+          cleanupMediaAndPc();
+          return;
+        }
         await pc.setLocalDescription(answer);
 
         await new Promise<void>((resolve) => {
@@ -791,6 +931,10 @@ export default function ChatCallOverlay({
             }
           };
         });
+        if (callAttemptIdRef.current !== attemptId || activeCallIdRef.current !== target.id) {
+          cleanupMediaAndPc();
+          return;
+        }
 
         const calleeCands = pendingIceBatchRef.current.splice(0, 40);
         const ansRes = await answerIncomingCallApi({
@@ -800,10 +944,15 @@ export default function ChatCallOverlay({
           relayMode: 'webrtc',
           calleeE2eePub: myEph?.publicKeyStr,
         });
+        if (callAttemptIdRef.current !== attemptId || activeCallIdRef.current !== target.id) {
+          if (ansRes.ok) void endCallApi(target.id, 'ended');
+          cleanupMediaAndPc();
+          return;
+        }
         if (!ansRes.ok) {
           finishCallUi(
             ansRes.error || tr('تماس دیگر در دسترس نیست.', 'المكالمة لم تعد متاحة.', 'Call is no longer available.'),
-            2400
+            1400
           );
           return;
         }
@@ -824,14 +973,19 @@ export default function ChatCallOverlay({
           }
         }, 12000);
       } catch (err) {
+        if (callAttemptIdRef.current !== attemptId) {
+          cleanupMediaAndPc();
+          return;
+        }
         const msg = getCallMediaErrorMessage(err);
-        await endCallApi(target.id, 'rejected');
+        void endCallApi(target.id, 'rejected');
         handledEndedCallIdsRef.current.add(target.id);
-        finishCallUi(tr(msg.fa, msg.ar, msg.en), 3200);
+        finishCallUi(tr(msg.fa, msg.ar, msg.en), 1800);
       }
     },
     [
       applyRemoteCandidates,
+      cleanupMediaAndPc,
       createPeerConnection,
       currentCall,
       ensureLocalMedia,
@@ -866,7 +1020,7 @@ export default function ChatCallOverlay({
                 : matched.status === 'missed'
                   ? tr('پاسخی داده نشد.', 'لم يتم الرد.', 'No answer.')
                   : tr('تماس پایان یافت.', 'انتهت المكالمة.', 'Call ended.');
-            finishCallUi(msg, 2200);
+            finishCallUi(msg, 650);
             return;
           }
 
@@ -942,7 +1096,7 @@ export default function ChatCallOverlay({
               } else if (act === 'decline') {
                 handledEndedCallIdsRef.current.add(incoming.id);
                 void endCallApi(incoming.id, 'rejected');
-                finishCallUi(tr('تماس رد شد.', 'تم رفض المكالمة.', 'Call declined.'), 1200);
+                immediateDismissCallUi();
               }
             }
           }
@@ -957,6 +1111,7 @@ export default function ChatCallOverlay({
     applyRemoteCandidates,
     finishCallUi,
     handleAcceptCall,
+    immediateDismissCallUi,
     onClearPendingCallAction,
     pendingCallAction,
     scheduleAutoDomesticFallback,
@@ -978,31 +1133,30 @@ export default function ChatCallOverlay({
     } else if (act === 'decline') {
       handledEndedCallIdsRef.current.add(currentCall.id);
       void endCallApi(currentCall.id, 'rejected');
-      finishCallUi(tr('تماس رد شد.', 'تم رفض المكالمة.', 'Call declined.'), 1200);
+      immediateDismissCallUi();
     }
-  }, [currentCall, finishCallUi, handleAcceptCall, onClearPendingCallAction, pendingCallAction, tr]);
+  }, [currentCall, handleAcceptCall, immediateDismissCallUi, onClearPendingCallAction, pendingCallAction]);
 
-  const handleDeclineCall = async () => {
+  const handleDeclineCall = () => {
     callAttemptIdRef.current++;
     const id = activeCallIdRef.current || currentCall?.id;
     if (id) {
       handledEndedCallIdsRef.current.add(id);
-      await endCallApi(id, 'rejected');
+      void endCallApi(id, 'rejected');
     }
-    finishCallUi(tr('تماس رد شد.', 'تم رفض المكالمة.', 'Call declined.'), 1200);
+    immediateDismissCallUi();
   };
 
-  const handleHangup = async () => {
+  const handleHangup = () => {
     callAttemptIdRef.current++;
     const id = activeCallIdRef.current || currentCall?.id;
+    const endStatus =
+      phaseRef.current === 'outgoing' || phaseRef.current === 'starting' ? 'missed' : 'ended';
     if (id) {
       handledEndedCallIdsRef.current.add(id);
-      await endCallApi(
-        id,
-        phaseRef.current === 'outgoing' || phaseRef.current === 'starting' ? 'missed' : 'ended'
-      );
+      void endCallApi(id, endStatus);
     }
-    finishCallUi(tr('تماس پایان یافت.', 'انتهت المكالمة.', 'Call ended.'), 1200);
+    immediateDismissCallUi();
   };
 
   const toggleMic = () => {
@@ -1032,7 +1186,12 @@ export default function ChatCallOverlay({
     const nextFacing = facingMode === 'user' ? 'environment' : 'user';
     try {
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: nextFacing, width: { ideal: 480 }, height: { ideal: 360 } },
+        video: {
+          facingMode: nextFacing,
+          width: { ideal: 320, max: 480 },
+          height: { ideal: 240, max: 360 },
+          frameRate: { ideal: 15, max: 20 },
+        },
         audio: false,
       });
       const newTrack = newStream.getVideoTracks()[0];
