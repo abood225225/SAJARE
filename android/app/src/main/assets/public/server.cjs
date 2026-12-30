@@ -32,8 +32,8 @@ var import_util = require("util");
 var import_vite = require("vite");
 
 // src/version.ts
-var APP_VERSION = "8.14.13";
-var BUILD_TIMESTAMP = "2026-12-29-0515";
+var APP_VERSION = "8.14.14";
+var BUILD_TIMESTAMP = "2026-12-30-0022";
 
 // src/utils/urlRouting.ts
 function cleanSlugSegment(value) {

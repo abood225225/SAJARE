@@ -186,8 +186,9 @@ import {
   syncNativeCallListener,
 } from './utils/nativeCallBridge';
 import ChatCallOverlay, { type OutgoingCallRequest, type PendingCallAction } from './components/ChatCallOverlay';
+import GroupCallOverlay, { type GroupCallRequest } from './components/GroupCallOverlay';
 import { isE2eeCiphertext } from './utils/chatE2ee';
-import type { ChatProfile, ChatSession } from './types';
+import type { ChatGroupCallSession, ChatProfile, ChatSession } from './types';
 import { useAutoTheme } from './utils/themeEngine';
 import VoiceSearchButton from './components/VoiceSearchButton';
 import SeoManager from './components/SeoManager';
@@ -2280,6 +2281,8 @@ export default function App() {
   const [isFamilyChatOpen, setIsFamilyChatOpen] = useState(initialParsedRoute.openModal === 'chat');
   const [chatSession, setChatSession] = useState<ChatSession | null>(() => getStoredChatSession());
   const [outgoingCallRequest, setOutgoingCallRequest] = useState<OutgoingCallRequest | null>(null);
+  const [groupCallRequest, setGroupCallRequest] = useState<GroupCallRequest | null>(null);
+  const [activeGroupCalls, setActiveGroupCalls] = useState<ChatGroupCallSession[]>([]);
   const [pendingCallAction, setPendingCallAction] = useState<PendingCallAction | null>(() => {
     try {
       if (typeof window === 'undefined') return null;
@@ -7384,6 +7387,8 @@ export default function App() {
                   setActiveTab('management');
                 }}
                 onStartCall={(req) => setOutgoingCallRequest(req)}
+                activeGroupCalls={activeGroupCalls}
+                onStartGroupCall={(req) => setGroupCallRequest(req)}
               />
             </Suspense>
           </ErrorBoundary>
@@ -7396,6 +7401,14 @@ export default function App() {
           onClearOutgoingRequest={() => setOutgoingCallRequest(null)}
           pendingCallAction={pendingCallAction}
           onClearPendingCallAction={() => setPendingCallAction(null)}
+        />
+
+        {/* Global Group Voice & Video Call Overlay (WebRTC Mesh + E2EE Domestic Host Relay) */}
+        <GroupCallOverlay
+          myProfile={chatSession?.profile || null}
+          request={groupCallRequest}
+          onClearRequest={() => setGroupCallRequest(null)}
+          onActiveGroupCallsChange={setActiveGroupCalls}
         />
 
         {/* Wednesday Floating Gathering Reminder Modal (ماژول شناور یادآوری و میزبانی روز چهارشنبه) */}

@@ -4930,6 +4930,569 @@ if (strpos($action, 'chat_') === 0) {
             jsonExit(['ok' => true, 'call' => $call, 'storageEngine' => $storageEngine]);
         }
 
+        // ==================== GROUP VOICE & VIDEO CALLS ====================
+        $phpGroupSafeId = function ($raw) {
+            return substr(preg_replace('/[^a-zA-Z0-9_-]/', '', (string)$raw), 0, 48);
+        };
+        $phpGroupMaxParticipants = 6;
+        $phpGroupStaleParticipantSec = 28;
+        $phpGroupRelayDir = function ($callId) use ($phpGroupSafeId) {
+            $safe = $phpGroupSafeId($callId);
+            if ($safe === '') return '';
+            return phpChatCallRelayDir('grp_' . $safe);
+        };
+        $phpGroupCleanupDir = function ($callId) use ($phpGroupSafeId) {
+            $safe = $phpGroupSafeId($callId);
+            if ($safe === '') return;
+            phpChatCleanupCallRelayDir('grp_' . $safe);
+        };
+        $phpGroupPruneParticipants = function (&$call, $nowTs) use ($phpGroupStaleParticipantSec) {
+            $participants = isset($call['participants']) && is_array($call['participants']) ? $call['participants'] : [];
+            $changed = false;
+            foreach ($participants as $pid => $p) {
+                $hb = !empty($p['lastHeartbeatAt']) ? (int)@strtotime((string)$p['lastHeartbeatAt']) : 0;
+                if ($hb > 0 && ($nowTs - $hb) > $phpGroupStaleParticipantSec) {
+                    unset($participants[$pid]);
+                    $changed = true;
+                }
+            }
+            if ($changed) {
+                $call['participants'] = $participants;
+            }
+            return $changed;
+        };
+        $phpGroupStripForClient = function ($call, $includeKey = true) {
+            if (!is_array($call)) return null;
+            $out = $call;
+            if (!$includeKey) {
+                unset($out['mediaKey']);
+            }
+            return $out;
+        };
+
+        if ($action === 'chat_group_call_poll') {
+            $claims = phpChatGetUserClaims($pdo, $mysqlConn);
+            if (!$claims) jsonExit(['ok' => false, 'error' => 'نشست کاربری معتبر نیست.'], 401);
+            $selfId = (string)$claims['profileId'];
+            $nowTs = time();
+            $nowIso = phpChatNowIso();
+            $watchCallId = isset($_GET['callId']) ? trim((string)$_GET['callId']) : '';
+
+            // Collect room IDs where user is a member
+            $roomsRows = $chatListCol('chat_rooms');
+            $myRoomIds = [];
+            foreach ($roomsRows as $rr) {
+                $rd = is_array($rr['data'] ?? null) ? $rr['data'] : null;
+                if (!$rd || (string)($rd['type'] ?? '') !== 'group') continue;
+                $pids = isset($rd['participantIds']) && is_array($rd['participantIds']) ? $rd['participantIds'] : [];
+                if (in_array($selfId, $pids, true)) {
+                    $rid = (string)($rd['id'] ?? ($rr['id'] ?? ''));
+                    if ($rid !== '') $myRoomIds[$rid] = true;
+                }
+            }
+
+            $allGroupCalls = $chatListCol('chat_group_calls');
+            $activeCalls = [];
+            foreach ($allGroupCalls as $row) {
+                $cd = is_array($row['data'] ?? null) ? $row['data'] : null;
+                if (!$cd) continue;
+                $cid = (string)($cd['id'] ?? ($row['id'] ?? ''));
+                $rid = (string)($cd['roomId'] ?? '');
+                if ($cid === '' || !isset($myRoomIds[$rid])) continue;
+                if ((string)($cd['status'] ?? '') !== 'active') continue;
+
+                $createdTs = !empty($cd['createdAt']) ? (int)@strtotime((string)$cd['createdAt']) : $nowTs;
+                $pruned = $phpGroupPruneParticipants($cd, $nowTs);
+                $pCount = isset($cd['participants']) && is_array($cd['participants']) ? count($cd['participants']) : 0;
+
+                if ($pCount === 0 || ($nowTs - $createdTs) > 14400) {
+                    $cd['status'] = 'ended';
+                    $cd['endedAt'] = $nowIso;
+                    $cd['updatedAt'] = $nowIso;
+                    $chatSetDoc('chat_group_calls', $cid, $cd, false);
+                    $phpGroupCleanupDir($cid);
+                    continue;
+                }
+                if ($pruned) {
+                    $cd['updatedAt'] = $nowIso;
+                    $chatSetDoc('chat_group_calls', $cid, $cd, false);
+                }
+
+                $isParticipant = isset($cd['participants'][$selfId]);
+                $item = $phpGroupStripForClient($cd, $isParticipant);
+                $activeCalls[] = $item;
+            }
+
+            // Collect & consume pending WebRTC signals for watchCallId
+            $signals = [];
+            if ($watchCallId !== '') {
+                $dir = $phpGroupRelayDir($watchCallId);
+                $safeSelf = $phpGroupSafeId($selfId);
+                if ($dir !== '' && $safeSelf !== '' && is_dir($dir)) {
+                    $sigFiles = @glob($dir . '/sig_' . $safeSelf . '_*.json');
+                    if (is_array($sigFiles)) {
+                        sort($sigFiles);
+                        foreach ($sigFiles as $sf) {
+                            $raw = @file_get_contents($sf);
+                            @unlink($sf);
+                            if (!$raw) continue;
+                            $sp = json_decode($raw, true);
+                            if (!is_array($sp)) continue;
+                            $ts = isset($sp['ts']) ? (int)$sp['ts'] : 0;
+                            if ($ts > 0 && ($nowTs - $ts) > 30) continue;
+                            $signals[] = $sp;
+                            if (count($signals) >= 40) break;
+                        }
+                    }
+                }
+            }
+
+            jsonExit([
+                'ok' => true,
+                'calls' => $activeCalls,
+                'signals' => $signals,
+                'storageEngine' => $storageEngine,
+            ]);
+        }
+
+        if ($action === 'chat_group_call_start' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $claims = phpChatGetUserClaims($pdo, $mysqlConn);
+            if (!$claims) jsonExit(['ok' => false, 'error' => 'نشست کاربری معتبر نیست.'], 401);
+            $selfId = (string)$claims['profileId'];
+            $settings = phpChatNormalizeSettings($chatGetDoc('app_settings', 'chat_settings'));
+            if (isset($settings['allowCalls']) && $settings['allowCalls'] === false) {
+                jsonExit(['ok' => false, 'error' => 'قابلیت تماس توسط مدیر غیرفعال شده است.'], 403);
+            }
+            $req = phpChatLoadJsonBody();
+            $roomId = trim((string)($req['roomId'] ?? ''));
+            $kind = trim((string)($req['kind'] ?? 'audio'));
+            if ($kind !== 'video') $kind = 'audio';
+            $forceDomestic = (isset($req['relayMode']) && $req['relayMode'] === 'php-https')
+                || (($settings['callRelayMode'] ?? 'auto') === 'domestic_host');
+
+            if ($roomId === '') jsonExit(['ok' => false, 'error' => 'شناسه گروه نامعتبر است.'], 400);
+            $room = $chatGetDoc('chat_rooms', $roomId);
+            if (!is_array($room) || (string)($room['type'] ?? '') !== 'group') {
+                jsonExit(['ok' => false, 'error' => 'گروه گفتگو یافت نشد.'], 404);
+            }
+            $pids = isset($room['participantIds']) && is_array($room['participantIds']) ? $room['participantIds'] : [];
+            if (!in_array($selfId, $pids, true)) {
+                jsonExit(['ok' => false, 'error' => 'شما عضو این گروه نیستید.'], 403);
+            }
+
+            $profile = $chatGetDoc('chat_profiles', $selfId);
+            $displayName = mb_substr((string)($profile['displayName'] ?? ($room['participantNames'][$selfId] ?? 'عضو خانواده')), 0, 80, 'UTF-8');
+            $avatarColor = (string)($profile['avatarColor'] ?? 'emerald');
+            $roomTitle = mb_substr((string)($room['title'] ?? 'گفتگوی گروهی'), 0, 100, 'UTF-8');
+            $nowTs = time();
+            $nowIso = phpChatNowIso();
+
+            // Reuse existing active group call in this room if one already exists
+            $allGroupCalls = $chatListCol('chat_group_calls');
+            foreach ($allGroupCalls as $row) {
+                $cd = is_array($row['data'] ?? null) ? $row['data'] : null;
+                if (!$cd || (string)($cd['roomId'] ?? '') !== $roomId) continue;
+                if ((string)($cd['status'] ?? '') !== 'active') continue;
+                $cid = (string)($cd['id'] ?? ($row['id'] ?? ''));
+                $phpGroupPruneParticipants($cd, $nowTs);
+                $participants = isset($cd['participants']) && is_array($cd['participants']) ? $cd['participants'] : [];
+                if (count($participants) === 0) {
+                    $cd['status'] = 'ended';
+                    $cd['endedAt'] = $nowIso;
+                    $cd['updatedAt'] = $nowIso;
+                    $chatSetDoc('chat_group_calls', $cid, $cd, false);
+                    $phpGroupCleanupDir($cid);
+                    continue;
+                }
+                if (!isset($participants[$selfId]) && count($participants) >= $phpGroupMaxParticipants) {
+                    jsonExit(['ok' => false, 'error' => 'ظرفیت تماس گروهی (حداکثر ۶ نفر) تکمیل است.'], 409);
+                }
+                $participants[$selfId] = [
+                    'profileId' => $selfId,
+                    'displayName' => $displayName,
+                    'avatarColor' => $avatarColor,
+                    'muted' => false,
+                    'cameraOff' => ($cd['kind'] !== 'video'),
+                    'joinedAt' => isset($participants[$selfId]['joinedAt']) ? $participants[$selfId]['joinedAt'] : $nowIso,
+                    'lastHeartbeatAt' => $nowIso,
+                ];
+                $cd['participants'] = $participants;
+                if ($forceDomestic) $cd['relayMode'] = 'php-https';
+                $cd['updatedAt'] = $nowIso;
+                $chatSetDoc('chat_group_calls', $cid, $cd, false);
+                jsonExit(['ok' => true, 'joinedExisting' => true, 'call' => $cd, 'storageEngine' => $storageEngine]);
+            }
+
+            $callId = phpChatGenId('gcall');
+            $mediaKey = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+            $callDoc = [
+                'id' => $callId,
+                'roomId' => $roomId,
+                'roomTitle' => $roomTitle,
+                'kind' => $kind,
+                'status' => 'active',
+                'hostId' => $selfId,
+                'hostName' => $displayName,
+                'participants' => [
+                    $selfId => [
+                        'profileId' => $selfId,
+                        'displayName' => $displayName,
+                        'avatarColor' => $avatarColor,
+                        'muted' => false,
+                        'cameraOff' => ($kind !== 'video'),
+                        'joinedAt' => $nowIso,
+                        'lastHeartbeatAt' => $nowIso,
+                    ],
+                ],
+                'relayMode' => $forceDomestic ? 'php-https' : 'webrtc',
+                'mediaKey' => $mediaKey,
+                'createdAt' => $nowIso,
+                'updatedAt' => $nowIso,
+            ];
+            $chatSetDoc('chat_group_calls', $callId, $callDoc, false);
+
+            // Add concise system message in group room
+            $kindIcon = $kind === 'video' ? '📹' : '📞';
+            $kindLabel = $kind === 'video' ? 'تماس تصویری گروهی' : 'تماس صوتی گروهی';
+            $sysId = phpChatGenId('sys');
+            $sysText = $kindIcon . ' ' . $displayName . ' ' . $kindLabel . ' را شروع کرد';
+            $chatSetDoc('chat_messages', $sysId, [
+                'id' => $sysId,
+                'roomId' => $roomId,
+                'senderId' => $selfId,
+                'senderName' => $displayName,
+                'text' => $sysText,
+                'type' => 'system',
+                'isDeleted' => false,
+                'createdAt' => $nowIso,
+            ], false);
+            $chatSetDoc('chat_rooms', $roomId, [
+                'lastMessageText' => $sysText,
+                'lastMessageSenderName' => $displayName,
+                'lastMessageSenderId' => $selfId,
+                'lastMessageAt' => $nowIso,
+                'updatedAt' => $nowIso,
+            ], true);
+
+            // Notify other group members via self-hosted Web Push
+            $pushSupport = wpCheckServerSupport();
+            if ($pushSupport['supported']) {
+                $vapid = phpChatGetOrCreateVapidKeys($chatGetDoc, $chatSetDoc);
+                if (is_array($vapid)) {
+                    $allSubs = $chatListCol('chat_push_subscriptions');
+                    $subject = wpGetDefaultSubject();
+                    $targets = array_values(array_filter($pids, function ($id) use ($selfId) {
+                        return (string)$id !== '' && (string)$id !== $selfId;
+                    }));
+                    $payload = [
+                        'type' => 'chat_message',
+                        'roomId' => $roomId,
+                        'title' => $kindIcon . ' ' . $kindLabel . ' — ' . $roomTitle,
+                        'body' => $displayName . ' تماس را شروع کرد. برای پیوستن ضربه بزنید.',
+                        'url' => '/?chat=true',
+                        'tag' => 'seddiqi-group-call-' . $callId,
+                        'requireInteraction' => true,
+                    ];
+                    $sentCount = 0;
+                    foreach ($allSubs as $srow) {
+                        $sd = is_array($srow['data'] ?? null) ? $srow['data'] : null;
+                        if (!$sd || !in_array((string)($sd['profileId'] ?? ''), $targets, true)) continue;
+                        if (isset($sd['enabled']) && $sd['enabled'] === false) continue;
+                        $sd['id'] = !empty($sd['id']) ? (string)$sd['id'] : (string)($srow['id'] ?? '');
+                        $sr = wpSendWebPush($sd, $payload, $vapid, $subject, 5, 60, 'high');
+                        if (!empty($sr['gone']) && !empty($sd['id'])) {
+                            $chatDelDoc('chat_push_subscriptions', $sd['id']);
+                        }
+                        $sentCount++;
+                        if ($sentCount >= 20) break;
+                    }
+                }
+            }
+
+            jsonExit(['ok' => true, 'joinedExisting' => false, 'call' => $callDoc, 'storageEngine' => $storageEngine]);
+        }
+
+        if ($action === 'chat_group_call_join' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $claims = phpChatGetUserClaims($pdo, $mysqlConn);
+            if (!$claims) jsonExit(['ok' => false, 'error' => 'نشست کاربری معتبر نیست.'], 401);
+            $selfId = (string)$claims['profileId'];
+            $req = phpChatLoadJsonBody();
+            $callId = trim((string)($req['callId'] ?? ''));
+            if ($callId === '') jsonExit(['ok' => false, 'error' => 'شناسه تماس نامعتبر است.'], 400);
+            $call = $chatGetDoc('chat_group_calls', $callId);
+            if (!is_array($call) || (string)($call['status'] ?? '') !== 'active') {
+                jsonExit(['ok' => false, 'error' => 'این تماس گروهی به پایان رسیده است.'], 404);
+            }
+            $roomId = (string)($call['roomId'] ?? '');
+            $room = $chatGetDoc('chat_rooms', $roomId);
+            $pids = is_array($room) && isset($room['participantIds']) && is_array($room['participantIds']) ? $room['participantIds'] : [];
+            if (!in_array($selfId, $pids, true)) {
+                jsonExit(['ok' => false, 'error' => 'شما عضو این گروه نیستید.'], 403);
+            }
+
+            $nowTs = time();
+            $nowIso = phpChatNowIso();
+            $phpGroupPruneParticipants($call, $nowTs);
+            $participants = isset($call['participants']) && is_array($call['participants']) ? $call['participants'] : [];
+            if (!isset($participants[$selfId]) && count($participants) >= $phpGroupMaxParticipants) {
+                jsonExit(['ok' => false, 'error' => 'ظرفیت تماس گروهی (حداکثر ۶ نفر) تکمیل است.'], 409);
+            }
+            $profile = $chatGetDoc('chat_profiles', $selfId);
+            $displayName = mb_substr((string)($profile['displayName'] ?? ($room['participantNames'][$selfId] ?? 'عضو خانواده')), 0, 80, 'UTF-8');
+            $avatarColor = (string)($profile['avatarColor'] ?? 'emerald');
+            $participants[$selfId] = [
+                'profileId' => $selfId,
+                'displayName' => $displayName,
+                'avatarColor' => $avatarColor,
+                'muted' => !empty($req['muted']),
+                'cameraOff' => isset($req['cameraOff']) ? (bool)$req['cameraOff'] : (($call['kind'] ?? 'audio') !== 'video'),
+                'joinedAt' => isset($participants[$selfId]['joinedAt']) ? $participants[$selfId]['joinedAt'] : $nowIso,
+                'lastHeartbeatAt' => $nowIso,
+            ];
+            $call['participants'] = $participants;
+            $call['updatedAt'] = $nowIso;
+            $chatSetDoc('chat_group_calls', $callId, $call, false);
+            jsonExit(['ok' => true, 'call' => $call, 'storageEngine' => $storageEngine]);
+        }
+
+        if ($action === 'chat_group_call_heartbeat' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $claims = phpChatGetUserClaims($pdo, $mysqlConn);
+            if (!$claims) jsonExit(['ok' => false, 'error' => 'نشست کاربری معتبر نیست.'], 401);
+            $selfId = (string)$claims['profileId'];
+            $req = phpChatLoadJsonBody();
+            $callId = trim((string)($req['callId'] ?? ''));
+            if ($callId === '') jsonExit(['ok' => false, 'error' => 'شناسه تماس نامعتبر است.'], 400);
+            $call = $chatGetDoc('chat_group_calls', $callId);
+            if (!is_array($call) || (string)($call['status'] ?? '') !== 'active') {
+                jsonExit(['ok' => false, 'ended' => true, 'error' => 'تماس به پایان رسیده است.'], 404);
+            }
+            $participants = isset($call['participants']) && is_array($call['participants']) ? $call['participants'] : [];
+            if (!isset($participants[$selfId])) {
+                jsonExit(['ok' => false, 'error' => 'ابتدا به تماس بپیوندید.'], 403);
+            }
+
+            $nowTs = time();
+            $nowIso = phpChatNowIso();
+            $phpGroupPruneParticipants($call, $nowTs);
+            $participants = isset($call['participants']) && is_array($call['participants']) ? $call['participants'] : [];
+            if (isset($participants[$selfId])) {
+                $participants[$selfId]['lastHeartbeatAt'] = $nowIso;
+                if (isset($req['muted'])) $participants[$selfId]['muted'] = (bool)$req['muted'];
+                if (isset($req['cameraOff'])) $participants[$selfId]['cameraOff'] = (bool)$req['cameraOff'];
+                $call['participants'] = $participants;
+            }
+            if (isset($req['relayMode']) && $req['relayMode'] === 'php-https') {
+                $call['relayMode'] = 'php-https';
+            }
+            $call['updatedAt'] = $nowIso;
+            $chatSetDoc('chat_group_calls', $callId, $call, false);
+
+            // Optional WebRTC peer signal queued in call relay folder
+            if (isset($req['signal']) && is_array($req['signal'])) {
+                $sig = $req['signal'];
+                $toId = trim((string)($sig['toId'] ?? ''));
+                $sigType = trim((string)($sig['type'] ?? ''));
+                $sigPayload = isset($sig['payload']) && is_string($sig['payload']) ? $sig['payload'] : '';
+                if (
+                    $toId !== '' &&
+                    $toId !== $selfId &&
+                    isset($participants[$toId]) &&
+                    in_array($sigType, ['offer', 'answer', 'candidate'], true) &&
+                    strlen($sigPayload) > 0 &&
+                    strlen($sigPayload) < 65000
+                ) {
+                    $dir = $phpGroupRelayDir($callId);
+                    $safeTo = $phpGroupSafeId($toId);
+                    if ($dir !== '' && $safeTo !== '') {
+                        if (!is_dir($dir)) @mkdir($dir, 0750, true);
+                        $sigObj = [
+                            'id' => phpChatGenId('sig'),
+                            'fromId' => $selfId,
+                            'toId' => $toId,
+                            'type' => $sigType,
+                            'payload' => $sigPayload,
+                            'ts' => $nowTs,
+                        ];
+                        $fname = 'sig_' . $safeTo . '_' . sprintf('%010d', $nowTs) . '_' . bin2hex(random_bytes(3)) . '.json';
+                        @file_put_contents($dir . '/' . $fname, json_encode($sigObj));
+                    }
+                }
+            }
+
+            jsonExit(['ok' => true, 'call' => $call, 'storageEngine' => $storageEngine]);
+        }
+
+        if ($action === 'chat_group_call_leave' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $claims = phpChatGetUserClaims($pdo, $mysqlConn);
+            if (!$claims) jsonExit(['ok' => false, 'error' => 'نشست کاربری معتبر نیست.'], 401);
+            $selfId = (string)$claims['profileId'];
+            $req = phpChatLoadJsonBody();
+            $callId = trim((string)($req['callId'] ?? ''));
+            if ($callId === '') jsonExit(['ok' => true, 'storageEngine' => $storageEngine]);
+            $call = $chatGetDoc('chat_group_calls', $callId);
+            if (!is_array($call)) jsonExit(['ok' => true, 'storageEngine' => $storageEngine]);
+
+            $nowTs = time();
+            $nowIso = phpChatNowIso();
+            $phpGroupPruneParticipants($call, $nowTs);
+            $participants = isset($call['participants']) && is_array($call['participants']) ? $call['participants'] : [];
+            unset($participants[$selfId]);
+            $call['participants'] = $participants;
+            $call['updatedAt'] = $nowIso;
+
+            if (count($participants) === 0 && (string)($call['status'] ?? '') === 'active') {
+                $call['status'] = 'ended';
+                $call['endedAt'] = $nowIso;
+                $chatSetDoc('chat_group_calls', $callId, $call, false);
+                $phpGroupCleanupDir($callId);
+
+                $roomId = (string)($call['roomId'] ?? '');
+                if ($roomId !== '') {
+                    $kindIcon = (($call['kind'] ?? '') === 'video') ? '📹' : '📞';
+                    $kindWord = (($call['kind'] ?? '') === 'video') ? 'تماس تصویری گروهی' : 'تماس صوتی گروهی';
+                    $durText = '';
+                    if (!empty($call['createdAt'])) {
+                        $sec = max(1, $nowTs - (int)@strtotime((string)$call['createdAt']));
+                        $m = (int)floor($sec / 60);
+                        $s = $sec % 60;
+                        $durText = ' (' . sprintf('%02d:%02d', $m, $s) . ')';
+                    }
+                    $logText = $kindIcon . ' ' . $kindWord . ' پایان یافت' . $durText;
+                    $sysId = phpChatGenId('sys');
+                    $chatSetDoc('chat_messages', $sysId, [
+                        'id' => $sysId,
+                        'roomId' => $roomId,
+                        'senderId' => (string)($call['hostId'] ?? $selfId),
+                        'senderName' => (string)($call['hostName'] ?? 'عضو خانواده'),
+                        'text' => $logText,
+                        'type' => 'system',
+                        'isDeleted' => false,
+                        'createdAt' => $nowIso,
+                    ], false);
+                    $chatSetDoc('chat_rooms', $roomId, [
+                        'lastMessageText' => $logText,
+                        'lastMessageSenderName' => (string)($call['hostName'] ?? ''),
+                        'lastMessageSenderId' => (string)($call['hostId'] ?? $selfId),
+                        'lastMessageAt' => $nowIso,
+                        'updatedAt' => $nowIso,
+                    ], true);
+                }
+            } else {
+                $chatSetDoc('chat_group_calls', $callId, $call, false);
+            }
+            jsonExit(['ok' => true, 'call' => $call, 'storageEngine' => $storageEngine]);
+        }
+
+        if ($action === 'chat_group_call_relay_push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+            $claims = phpChatGetUserClaims($pdo, $mysqlConn);
+            if (!$claims) jsonExit(['ok' => false, 'error' => 'نشست کاربری معتبر نیست.'], 401);
+            $selfId = (string)$claims['profileId'];
+            $req = phpChatLoadJsonBody();
+            $callId = trim((string)($req['callId'] ?? ''));
+            $seq = isset($req['seq']) ? (int)$req['seq'] : 0;
+            if ($callId === '' || $seq <= 0) jsonExit(['ok' => false, 'error' => 'داده نامعتبر است.'], 400);
+            $call = $chatGetDoc('chat_group_calls', $callId);
+            if (!is_array($call) || (string)($call['status'] ?? '') !== 'active') {
+                jsonExit(['ok' => false, 'error' => 'تماس گروهی فعال نیست.'], 404);
+            }
+            $participants = isset($call['participants']) && is_array($call['participants']) ? $call['participants'] : [];
+            if (!isset($participants[$selfId])) {
+                jsonExit(['ok' => false, 'error' => 'دسترسی غیرمجاز.'], 403);
+            }
+
+            $aData = isset($req['a']) && is_string($req['a']) ? $req['a'] : '';
+            $vData = isset($req['v']) && is_string($req['v']) ? $req['v'] : '';
+            if ((strlen($aData) + strlen($vData)) > 100000) {
+                jsonExit(['ok' => false, 'error' => 'بسته رسانه بیش از حد بزرگ است.'], 400);
+            }
+            $dir = $phpGroupRelayDir($callId);
+            $safeSelf = $phpGroupSafeId($selfId);
+            if ($dir === '' || $safeSelf === '') jsonExit(['ok' => false, 'error' => 'شناسه نامعتبر است.'], 400);
+            if (!is_dir($dir)) @mkdir($dir, 0750, true);
+
+            $nowTs = time();
+            $pkt = [
+                'fromId' => $selfId,
+                'seq' => $seq,
+                'ts' => $nowTs,
+                'iv' => substr((string)($req['iv'] ?? ''), 0, 64),
+            ];
+            if ($aData !== '') $pkt['a'] = $aData;
+            if ($vData !== '') $pkt['v'] = $vData;
+            $fileName = 'p_' . $safeSelf . '_' . sprintf('%09d', $seq) . '.json';
+            @file_put_contents($dir . '/' . $fileName, json_encode($pkt));
+
+            // Keep ring buffer small (latest 8 packets per participant)
+            $ownFiles = @glob($dir . '/p_' . $safeSelf . '_*.json');
+            if (is_array($ownFiles) && count($ownFiles) > 8) {
+                sort($ownFiles);
+                $toDrop = count($ownFiles) - 8;
+                for ($i = 0; $i < $toDrop; $i++) {
+                    @unlink($ownFiles[$i]);
+                }
+            }
+            jsonExit(['ok' => true, 'storageEngine' => $storageEngine]);
+        }
+
+        if ($action === 'chat_group_call_relay_pull') {
+            $claims = phpChatGetUserClaims($pdo, $mysqlConn);
+            if (!$claims) jsonExit(['ok' => false, 'error' => 'نشست کاربری معتبر نیست.'], 401);
+            $selfId = (string)$claims['profileId'];
+            $callId = isset($_GET['callId']) ? trim((string)$_GET['callId']) : '';
+            $afterRaw = isset($_GET['afterMap']) ? (string)$_GET['afterMap'] : '{}';
+            $afterMap = json_decode($afterRaw, true);
+            if (!is_array($afterMap)) $afterMap = [];
+            if ($callId === '') jsonExit(['ok' => true, 'packets' => [], 'storageEngine' => $storageEngine]);
+
+            $call = $chatGetDoc('chat_group_calls', $callId);
+            if (!is_array($call) || (string)($call['status'] ?? '') !== 'active') {
+                jsonExit(['ok' => true, 'ended' => true, 'packets' => [], 'storageEngine' => $storageEngine]);
+            }
+            $participants = isset($call['participants']) && is_array($call['participants']) ? $call['participants'] : [];
+            if (!isset($participants[$selfId])) {
+                jsonExit(['ok' => false, 'error' => 'دسترسی غیرمجاز.'], 403);
+            }
+
+            $dir = $phpGroupRelayDir($callId);
+            $packets = [];
+            if ($dir !== '' && is_dir($dir)) {
+                $nowTs = time();
+                $safeSelf = $phpGroupSafeId($selfId);
+                $files = @glob($dir . '/p_*.json');
+                if (is_array($files)) {
+                    sort($files);
+                    foreach ($files as $f) {
+                        $bn = basename($f);
+                        if (strpos($bn, 'p_' . $safeSelf . '_') === 0) continue;
+                        $raw = @file_get_contents($f);
+                        if (!$raw) {
+                            @unlink($f);
+                            continue;
+                        }
+                        $p = json_decode($raw, true);
+                        if (!is_array($p)) {
+                            @unlink($f);
+                            continue;
+                        }
+                        $ts = isset($p['ts']) ? (int)$p['ts'] : 0;
+                        if ($ts > 0 && ($nowTs - $ts) > 12) {
+                            @unlink($f);
+                            continue;
+                        }
+                        $fromId = (string)($p['fromId'] ?? '');
+                        if ($fromId === '' || $fromId === $selfId) continue;
+                        $pSeq = isset($p['seq']) ? (int)$p['seq'] : 0;
+                        $afterSeq = isset($afterMap[$fromId]) ? max(0, (int)$afterMap[$fromId]) : 0;
+                        if ($pSeq > $afterSeq) {
+                            $packets[] = $p;
+                            if (count($packets) >= 18) break;
+                        }
+                    }
+                }
+            }
+            jsonExit(['ok' => true, 'packets' => $packets, 'storageEngine' => $storageEngine]);
+        }
+
         if ($action === 'chat_edit_message' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $claims = phpChatGetUserClaims($pdo, $mysqlConn);
             if (!$claims) jsonExit(['ok' => false, 'error' => 'نشست کاربری معتبر نیست.'], 401);

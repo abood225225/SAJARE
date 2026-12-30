@@ -926,6 +926,43 @@ export interface ChatCallSession {
   endReason?: string;
 }
 
+export interface ChatGroupCallParticipant {
+  profileId: string;
+  displayName: string;
+  avatarColor?: ChatAvatarColor;
+  muted?: boolean;
+  cameraOff?: boolean;
+  speaking?: boolean;
+  joinedAt: string;
+  lastHeartbeatAt: string;
+}
+
+export interface ChatGroupCallSignal {
+  id: string;
+  fromId: string;
+  toId: string;
+  type: 'offer' | 'answer' | 'candidate';
+  payload: string;
+  ts: number;
+}
+
+export interface ChatGroupCallSession {
+  id: string;
+  roomId: string;
+  roomTitle: string;
+  kind: ChatCallKind;
+  status: 'active' | 'ended';
+  hostId: string;
+  hostName: string;
+  participants: Record<string, ChatGroupCallParticipant>;
+  relayMode?: 'webrtc' | 'php-https';
+  mediaKey?: string;
+  signals?: ChatGroupCallSignal[];
+  createdAt: string;
+  updatedAt: string;
+  endedAt?: string;
+}
+
 export interface ChatMemberCredentialEntry {
   id: string;
   username: string;

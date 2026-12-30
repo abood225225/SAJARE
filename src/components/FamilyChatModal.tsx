@@ -52,6 +52,7 @@ import type { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import {
   ChatAvatarColor,
   ChatCallKind,
+  ChatGroupCallSession,
   ChatMessage,
   ChatMessageAttachment,
   ChatMessageType,
@@ -190,6 +191,13 @@ interface FamilyChatModalProps {
     kind: ChatCallKind;
     calleeId: string;
     calleeName: string;
+  }) => void;
+  activeGroupCalls?: ChatGroupCallSession[];
+  onStartGroupCall?: (req: {
+    roomId: string;
+    roomTitle: string;
+    kind: ChatCallKind;
+    joinCallId?: string;
   }) => void;
 }
 
@@ -334,6 +342,8 @@ export default function FamilyChatModal({
   initialTargetProfileId = null,
   onClearInitialTarget,
   onStartCall,
+  activeGroupCalls = [],
+  onStartGroupCall,
 }: FamilyChatModalProps) {
   const { language, dir, tr } = useLanguage();
   const toDigits = (val: number | string) => formatLocalizedDigits(val, language);
@@ -2893,21 +2903,111 @@ export default function FamilyChatModal({
                           {activeRoomMuted ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
                         </button>
                         {activeRoom.type === 'group' && (
-                          <button
-                            type="button"
-                            onClick={() => setIsGroupInfoOpen((prev) => !prev)}
-                            className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
-                              isGroupInfoOpen
-                                ? 'bg-[#1B4332] text-white'
-                                : 'bg-stone-100 dark:bg-slate-800 text-stone-700 dark:text-slate-200'
-                            }`}
-                          >
-                            <Info className="w-4 h-4" />
-                            <span className="hidden sm:inline">{tr('اعضا', 'الأعضاء', 'Info')}</span>
-                          </button>
+                          <>
+                            {settings.allowCalls !== false && onStartGroupCall && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const existing = activeGroupCalls.find(
+                                      (gc) => gc.roomId === activeRoom.id && gc.status === 'active'
+                                    );
+                                    onStartGroupCall({
+                                      roomId: activeRoom.id,
+                                      roomTitle: getRoomDisplayTitle(activeRoom),
+                                      kind: existing ? existing.kind : 'audio',
+                                      joinCallId: existing?.id,
+                                    });
+                                  }}
+                                  title={tr('تماس صوتی گروهی', 'مكالمة صوتية جماعية', 'Group voice call')}
+                                  aria-label={tr('تماس صوتی گروهی', 'مكالمة صوتية جماعية', 'Group voice call')}
+                                  className="min-h-[34px] w-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-[#1B4332] dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <Phone className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const existing = activeGroupCalls.find(
+                                      (gc) => gc.roomId === activeRoom.id && gc.status === 'active'
+                                    );
+                                    onStartGroupCall({
+                                      roomId: activeRoom.id,
+                                      roomTitle: getRoomDisplayTitle(activeRoom),
+                                      kind: existing ? existing.kind : 'video',
+                                      joinCallId: existing?.id,
+                                    });
+                                  }}
+                                  title={tr('تماس تصویری گروهی', 'مكالمة فيديو جماعية', 'Group video call')}
+                                  aria-label={tr('تماس تصویری گروهی', 'مكالمة فيديو جماعية', 'Group video call')}
+                                  className="min-h-[34px] w-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-[#1B4332] dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <Video className="w-4 h-4" />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setIsGroupInfoOpen((prev) => !prev)}
+                              className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                                isGroupInfoOpen
+                                  ? 'bg-[#1B4332] text-white'
+                                  : 'bg-stone-100 dark:bg-slate-800 text-stone-700 dark:text-slate-200'
+                              }`}
+                            >
+                              <Info className="w-4 h-4" />
+                              <span className="hidden sm:inline">{tr('اعضا', 'الأعضاء', 'Info')}</span>
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
+
+                    {/* Live Active Group Call Join Banner */}
+                    {activeRoom.type === 'group' &&
+                      settings.allowCalls !== false &&
+                      onStartGroupCall &&
+                      (() => {
+                        const liveCall = activeGroupCalls.find(
+                          (gc) => gc.roomId === activeRoom.id && gc.status === 'active'
+                        );
+                        if (!liveCall) return null;
+                        const count = Object.keys(liveCall.participants || {}).length;
+                        const isJoined = Boolean(
+                          chatSession?.profile?.id &&
+                            liveCall.participants?.[chatSession.profile.id]
+                        );
+                        return (
+                          <div className="shrink-0 bg-emerald-700 text-white px-3.5 py-2 flex items-center justify-between gap-2.5 border-b border-emerald-800 z-10">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-2.5 h-2.5 rounded-full bg-emerald-200 animate-pulse shrink-0" />
+                              <span className="text-[11px] font-bold truncate">
+                                {liveCall.kind === 'video'
+                                  ? tr('تماس تصویری گروهی فعال', 'مكالمة فيديو جماعية نشطة', 'Active group video call')
+                                  : tr('تماس صوتی گروهی فعال', 'مكالمة صوتية جماعية نشطة', 'Active group voice call')}
+                                {' • '}
+                                {toDigits(count)} {tr('نفر', 'مشترك', 'in call')}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onStartGroupCall({
+                                  roomId: activeRoom.id,
+                                  roomTitle: getRoomDisplayTitle(activeRoom),
+                                  kind: liveCall.kind,
+                                  joinCallId: liveCall.id,
+                                })
+                              }
+                              className="shrink-0 px-3 py-1 rounded-full bg-white text-emerald-900 hover:bg-emerald-50 text-[11px] font-black cursor-pointer transition-colors"
+                            >
+                              {isJoined
+                                ? tr('بازگشت', 'عودة', 'Return')
+                                : tr('پیوستن', 'انضمام', 'Join')}
+                            </button>
+                          </div>
+                        );
+                      })()}
 
                     {/* In-Conversation Search Bar */}
                     {isRoomMsgSearchOpen && (
