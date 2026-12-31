@@ -71,6 +71,7 @@ jobs:
             echo "ANDROID_KEY_ALIAS=${SECRET_KEY_ALIAS:-sediqi}" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_PASSWORD=${SECRET_KEY_PASS:-$SECRET_KS_PASS}" >> "$GITHUB_ENV"
           else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is NOT set! An ephemeral signing key is being generated, which prevents updating over an already-installed APK without uninstalling the old app first."
             GEN_PASS="SediqiTree2026!"
             keytool -genkeypair -v \
               -keystore "$KS_PATH" \
@@ -100,12 +101,22 @@ jobs:
           if [ -z "$VER" ]; then
             VER="1.0.${{ github.run_number }}"
           fi
+          VCODE="$(node -e "
+            const parts = '$VER'.split('.').map(n => parseInt(n, 10) || 0);
+            const major = parts[0] || 1;
+            const minor = parts[1] || 0;
+            const patch = parts[2] || 0;
+            const run = parseInt('${{ github.run_number }}', 10) || 1;
+            const code = major * 10000000 + minor * 100000 + patch * 100 + Math.min(99, run % 100);
+            process.stdout.write(String(code));
+          ")"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "Detected APK version: $VER"
+          echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "Detected APK version: $VER (versionCode: $VCODE)"
 
       - name: Build signed Release APK (minSdk 24 / targetSdk 36)
         env:
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_CODE: ${{ steps.appver.outputs.version_code }}
           ANDROID_VERSION_NAME: ${{ steps.appver.outputs.version }}
         run: |
           cd android

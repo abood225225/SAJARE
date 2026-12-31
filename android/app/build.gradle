@@ -13,7 +13,7 @@ android {
             parsedCode = Math.max(1, rawCode.trim().toInteger())
         }
         def rawName = System.getenv("ANDROID_VERSION_NAME")
-        String parsedName = (rawName != null && !rawName.trim().isEmpty()) ? rawName.trim() : "8.14.3"
+        String parsedName = (rawName != null && !rawName.trim().isEmpty()) ? rawName.trim() : "8.14.14"
         versionCode parsedCode
         versionName parsedName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -33,6 +33,7 @@ android {
                 keyPassword System.getenv("ANDROID_KEY_PASSWORD") ?: (System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "")
                 enableV1Signing true
                 enableV2Signing true
+                enableV3Signing true
             }
         }
     }
